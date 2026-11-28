@@ -5,7 +5,7 @@
  * chip schedule. While HiGHS works it posts progress: the best plan found so
  * far and the most any plan could still score (its proven bound).
  */
-import { solveMultiWeek, type MultiRequest, type MultiResult } from './multi-week';
+import { solveMultiWeek, delayFreeMoves, type MultiRequest, type MultiResult } from './multi-week';
 
 export type MultiIn = { type: 'solve'; id: string; req: MultiRequest };
 export type MultiOut =
@@ -59,7 +59,8 @@ self.onmessage = async (ev: MessageEvent<MultiIn>) => {
 		const highs = await getHighs();
 		const req: MultiRequest = { ...m.req, players: m.req.players.map((p) => ({ ...p, proj: Float64Array.from(p.proj as ArrayLike<number>) })) };
 		// output_flag on so progress lines reach onLog
-		const result = solveMultiWeek(highs, req, { output_flag: true, log_to_console: true });
+		// Then make each move as late as it can be at no cost (never out of a Wildcard week).
+		const result = delayFreeMoves(req, solveMultiWeek(highs, req, { output_flag: true, log_to_console: true }));
 		post({ type: 'result', id: m.id, result, bound: result.status === 'Optimal' ? result.objective : lastBound });
 	} catch (e: any) {
 		post({ type: 'error', id: m.id, message: e?.message ?? String(e) });

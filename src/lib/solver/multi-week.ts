@@ -17,7 +17,7 @@
  *  - players you own sell at their selling price; anyone bought during the
  *    plan sells at what was paid (price changes aren't forecast).
  */
-import type { FplRules, SolverPlayer } from './fpl-solver.ts';
+import { bestXiDetail, type FplRules, type SolverPlayer } from './fpl-solver.ts';
 
 type HighsLike = { solve(problem: string, options?: Record<string, unknown>): any };
 
@@ -65,6 +65,8 @@ export interface MultiResult {
 	buys: { t: number; id: number }[];
 	timings: { buildMs: number; solveMs: number };
 	modelSize: { variables: number; constraints: number };
+	/** Moves pushed a week later at no cost by delayFreeMoves */
+	delayed?: { out: number; in: number; from: number; to: number }[];
 }
 
 const num = (v: number) => (Object.is(v, -0) ? '0' : String(v));
@@ -301,5 +303,106 @@ export function solveMultiWeek(highs: HighsLike, req: MultiRequest, extraOptions
 		buys,
 		timings: { buildMs: t1 - t0, solveMs: t2 - t1 },
 		modelSize: { variables, constraints }
+	};
+}
+
+/**
+ * Re-score a plan exactly as the model does: each week's real squad from the
+ * moves, bank, free transfers and hits by FPL's rules, best XI (or the Free Hit
+ * squad's), captain doubled or tripled, bench added with Bench Boost, decayed.
+ * Returns null if the plan breaks a rule.
+ */
+export function rescorePlan(req: MultiRequest, weeks: MultiWeek[]) {
+	const byId = new Map(req.players.map((p) => [p.id, p]));
+	const owned = new Set(req.squadIds);
+	const maxFt = req.rules.maxBankedFreeTransfers;
+	let squad = new Set(req.squadIds);
+	let bank = req.bank;
+	let ft = Math.min(req.freeTransfers, maxFt);
+	let total = 0;
+	const states: { squad: number[]; bank: number; ft: number; hits: number; starters: number[]; captain: number }[] = [];
+	for (const w of weeks) {
+		const chip = w.chip;
+		const n = w.transfers.length;
+		if (chip === 'freehit' && n) return null;
+		for (const t of w.transfers) {
+			if (!squad.has(t.out) || squad.has(t.in)) return null;
+			const o = byId.get(t.out)!, i = byId.get(t.in)!;
+			if (!o || !i || o.pos !== i.pos) return null;
+			bank += owned.has(t.out) && !weeks.some((x) => x.t < w.t && x.transfers.some((y) => y.in === t.out)) ? (o.sell ?? o.cost) : o.cost;
+			bank -= i.cost;
+			squad.delete(t.out); squad.add(t.in);
+		}
+		if (bank < 0) return null;
+		const clubs = new Map<number, number>();
+		for (const id of squad) { const c = byId.get(id)!.team; clubs.set(c, (clubs.get(c) ?? 0) + 1); }
+		if ([...clubs.values()].some((c) => c > req.rules.clubLimit)) return null;
+		const free = chip === 'wildcard' || chip === 'freehit';
+		if (!free && req.maxTransfersPerWeek !== undefined && n > req.maxTransfersPerWeek) return null;
+		const hits = free ? 0 : Math.max(0, n - ft) * req.rules.hitCost;
+		const plays = (chip === 'freehit' ? w.squad : [...squad]).map((id) => byId.get(id)!);
+		const mult = chip === '3xc' ? req.rules.captainMultiplier + 1 : req.rules.captainMultiplier;
+		const d = bestXiDetail(plays, w.t, mult);
+		if (!d) return null;
+		let pts = d.points;
+		if (chip === 'bboost') pts += d.bench.reduce((s, id) => s + (byId.get(id)!.proj[w.t] ?? 0), 0);
+		total += pts * req.weights[w.t] - hits;
+		states.push({ squad: [...squad], bank, ft, hits, starters: d.starters, captain: d.captain });
+		ft = free ? ft : Math.min(maxFt, Math.max(0, ft - n) + 1);
+	}
+	return { total, states };
+}
+
+/**
+ * Make each move as late as possible when waiting costs nothing: a move is
+ * pushed to the next week if the plan stays legal and scores at least as
+ * much. Moves are never taken out of a Wildcard week (making them there is
+ * the point) or put into a Free Hit week. No figure changes; only timing.
+ */
+export function delayFreeMoves(req: MultiRequest, res: MultiResult): MultiResult {
+	let weeks = res.weeks.map((w) => ({ ...w, transfers: [...w.transfers] }));
+	const base = rescorePlan(req, weeks);
+	// Only when our re-score reproduces the solver's own figure exactly.
+	if (!base || Math.abs(base.total - res.objective) > 1e-6) return res;
+	let best = base.total;
+	const delayed: { out: number; in: number; from: number; to: number }[] = [];
+	for (let changed = true; changed; ) {
+		changed = false;
+		for (let t = weeks.length - 2; t >= 0; t--) {
+			if (weeks[t].chip === 'wildcard' || weeks[t].chip === 'freehit' || weeks[t + 1].chip === 'freehit') continue;
+			for (const mv of [...weeks[t].transfers]) {
+				if (!Number.isFinite(mv.in)) continue;
+				// The incoming player mustn't be sold again next week.
+				if (weeks[t + 1].transfers.some((x) => x.out === mv.in)) continue;
+				const trial = weeks.map((w) => ({ ...w, transfers: [...w.transfers] }));
+				trial[t].transfers = trial[t].transfers.filter((x) => x !== mv);
+				trial[t + 1].transfers = [...trial[t + 1].transfers, mv];
+				const r = rescorePlan(req, trial);
+				if (r && r.total >= best - 1e-9) {
+					weeks = trial;
+					best = r.total;
+					const prev = delayed.find((d) => d.out === mv.out && d.in === mv.in);
+					if (prev) prev.to = t + 1; else delayed.push({ ...mv, from: t, to: t + 1 });
+					changed = true;
+				}
+			}
+		}
+	}
+	if (!delayed.length) return res;
+	const final = rescorePlan(req, weeks)!;
+	return {
+		...res,
+		objective: final.total,
+		weeks: weeks.map((w, i) => ({
+			...w,
+			squad: w.chip === 'freehit' ? w.squad : final.states[i].squad,
+			starters: final.states[i].starters,
+			captain: final.states[i].captain,
+			bank: final.states[i].bank,
+			freeTransfers: final.states[i].ft,
+			hits: final.states[i].hits
+		})),
+		buys: weeks.flatMap((w) => w.transfers.map((x) => ({ t: w.t, id: x.in }))),
+		delayed
 	};
 }

@@ -4,7 +4,7 @@
 	import { teamBadgeUrl, POSITIONS } from '$lib/types';
 	import type { SquadPlayer } from '$lib/transfer-engine';
 	import {
-		bestXiDetail, squadTwxp, rulesFromBootstrap, checkRuleChanges,
+		bestXiDetail, bestXiPoints, squadTwxp, rulesFromBootstrap, checkRuleChanges,
 		type FplRules, type SolverPlayer
 	} from '$lib/solver/fpl-solver';
 	import type { RunRequest, WorkerMessage, WorkerPlan } from '$lib/solver/solver.worker';
@@ -225,6 +225,23 @@
 	};
 	const fmtSigned = (v: number) => (v > 0.0049 ? '+' : v < -0.0049 ? '−' : '') + formatPts(Math.abs(v));
 
+	// A plan's effect on each gameweek: its squad's best-XI points (captain
+	// included) minus your current squad's, week by week, not decayed.
+	let basePerWeek = $derived.by(() => {
+		const sq = squadIds.map((id) => solverById.get(id)!).filter(Boolean);
+		return horizon.map((_, wk) => (sq.length ? bestXiPoints(sq, wk) : 0));
+	});
+	function weekImpact(ids: number[]): number[] {
+		const sq = ids.map((id) => solverById.get(id)!).filter(Boolean);
+		return horizon.map((_, wk) => bestXiPoints(sq, wk) - basePerWeek[wk]);
+	}
+	// Green for a gain, red for a loss; full colour at 2 points or more.
+	function impactStyle(d: number): string {
+		if (Math.abs(d) < 0.005) return 'background: var(--color-surface-3); color: var(--color-text-3)';
+		const a = Math.min(1, Math.abs(d) / 2) * 0.75 + 0.15;
+		return d > 0 ? `background: rgba(16, 185, 129, ${a}); color: #fff` : `background: rgba(239, 68, 68, ${a}); color: #fff`;
+	}
+
 	function detailFor(ids: number[], wk: number) {
 		const s = ids.map((id) => solverById.get(id)!).filter(Boolean);
 		return bestXiDetail(s, wk, rules?.captainMultiplier ?? 2);
@@ -324,6 +341,16 @@
 					</span>
 				{/each}
 			</span>
+			{#if plan.transfers.length}
+				{@const imp = weekImpact(plan.squadIds)}
+				<span class="sp-wk" aria-label="Effect on each gameweek">
+					{#each imp as d, i}
+						<span class="sp-wk-box" style={impactStyle(d)} title="GW{horizon[i]}: {d > 0.0049 ? '+' : ''}{formatPts(d)} for your squad that week">{Math.abs(d) < 0.05 ? '0' : (d > 0 ? '+' : '−') + Math.abs(d).toFixed(1)}</span>
+					{/each}
+				</span>
+			{:else}
+				<span class="sp-wk-gap"></span>
+			{/if}
 			<span class="sp-score">
 				<span class="sp-net" class:pos={plan.net > 0.0049} class:neg={plan.net < -0.0049}>{fmtSigned(plan.net)}</span>
 				<span class="sp-sub">{formatPts(plan.twxp)}{plan.hits ? ` · −${plan.hits}` : ''}</span>
@@ -445,7 +472,7 @@
 		<div class="sp-toggles">
 			<label class="sp-check">
 				<input type="checkbox" bind:checked={wildcard} />
-				<span><strong>Wildcard</strong> · best squad from scratch, held for {weeks} week{weeks > 1 ? 's' : ''}</span>
+				<span><strong>Wildcard</strong> · best squad from scratch, held for {horizon.length} week{horizon.length > 1 ? "s" : ""}</span>
 			</label>
 			<label class="sp-check">
 				<input type="checkbox" bind:checked={showNoGain} />
@@ -529,7 +556,7 @@
 			{:else if totalMs !== null}
 				<p class="sp-foot">
 					{nothingFound ? 'Nothing beats keeping your team.' : ''}
-					Finished in {(totalMs / 1000).toFixed(1)} s. Net is the change in time-weighted points after hits; the smaller figure is the squad's total.
+					Finished in {(totalMs / 1000).toFixed(1)} s. Net is the change in time-weighted points after hits; the smaller figure is the squad's total. The coloured boxes show each plan's effect on your squad's points in each gameweek, GW{horizon[0]} first: red means it scores less that week.
 				</p>
 			{/if}
 		</div>
@@ -664,13 +691,32 @@
 	.sp-row-head {
 		width: 100%;
 		display: grid;
-		grid-template-columns: 18px minmax(0, 1fr) auto 14px;
+		grid-template-columns: 18px minmax(0, 1fr) auto auto 14px;
 		align-items: center;
 		gap: 10px;
 		padding: 9px 12px;
 		text-align: left;
 	}
 	.sp-row-head:hover { background: var(--color-surface-3); }
+	.sp-wk { display: flex; gap: 2px; }
+	.sp-wk-box {
+		width: 25px;
+		padding: 3px 0;
+		border-radius: 3px;
+		font-family: var(--font-mono);
+		font-size: 9px;
+		font-weight: 600;
+		text-align: center;
+		line-height: 1;
+	}
+	/* Narrow panels: the week strip goes on its own line under the moves. */
+	@media (max-width: 640px) {
+		.sp-row-head { grid-template-columns: 18px minmax(0, 1fr) auto 14px; row-gap: 6px; }
+		.sp-wk { grid-column: 2 / 4; grid-row: 2; }
+		.sp-wk-gap { display: none; }
+		.sp-score { grid-column: 3; grid-row: 1; }
+		.sp-chev { grid-column: 4; grid-row: 1; }
+	}
 	.sp-rank { font-family: var(--font-mono); font-size: 11px; color: var(--color-text-3); text-align: right; }
 	.sp-moves { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 	.sp-move { display: flex; align-items: center; gap: 6px; font-size: 13px; min-width: 0; }

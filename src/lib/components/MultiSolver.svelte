@@ -283,7 +283,7 @@
 					{#if open && j.result}
 						<div class="ms-plan">
 							<table class="ms-table">
-								<thead><tr><th>GW</th><th>Transfers</th><th class="r">FT</th><th class="r">Hit</th></tr></thead>
+								<thead><tr><th>GW</th><th>Transfers</th><th class="r" title="Free transfers available going into the week">FTs available</th><th class="r">Hit</th></tr></thead>
 								<tbody>
 									{#each j.result.weeks as w}
 										<tr>
@@ -303,6 +303,12 @@
 									{/each}
 								</tbody>
 							</table>
+							{#if j.result.delayed?.length}
+								<p class="ms-delayed">
+									Made as late as possible at no cost:
+									{j.result.delayed.map((d) => `${name(d.out)} → ${name(d.in)} (GW${gws[d.from]} → GW${gws[d.to]})`).join(', ')}.
+								</p>
+							{/if}
 							<div class="ms-actions">
 								<button class="ms-use" onclick={() => onUsePlan({ schedule: j.schedule, result: j.result!, gws })}>Load into the planner</button>
 								<span class="ms-note">Shows it week by week on the pitch, where you can change anything and save it as an option.</span>
@@ -364,6 +370,7 @@
 	.ms-in { color: var(--color-rise); font-weight: 600; }
 	.ms-muted { color: var(--color-text-3); }
 	.ms-mono { font-family: var(--font-mono); }
+	.ms-delayed { font-size: 11px; color: var(--color-text-2); line-height: 1.45; margin-top: 8px; }
 	.ms-actions { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
 	.ms-use { padding: 6px 12px; border-radius: 7px; background: var(--color-accent-glow); color: var(--color-accent-light); border: 1px solid rgba(129, 140, 248, 0.4); font-size: 12px; font-weight: 600; white-space: nowrap; }
 	.ms-use:hover { background: rgba(99, 102, 241, 0.25); }
