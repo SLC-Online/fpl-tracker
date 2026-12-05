@@ -16,7 +16,7 @@ export const H = 8;
 // their projections and prices kept moving, so they're frozen to one version
 // for every run. GW12: TA's projections from before the 27 Nov update, prices
 // from the 26 Nov 15:07 snapshot (what commit-and-follow used).
-export const PIN = { 12: { pricesBefore: '2026-11-26T15:10:00Z', projections: new URL('./pin_gw12_projections.json', import.meta.url) } };
+export const PIN = process.env.BACKTEST_NO_PIN ? {} : { 12: { pricesBefore: '2026-11-26T15:10:00Z', projections: new URL('./pin_gw12_projections.json', import.meta.url) } };
 export function pinnedProjections(u) {
 	const j = JSON.parse(readFileSync(PIN[u].projections, 'utf8'));
 	return new Map(j.req.players.filter((p) => p.hasProj).map((p) => [p.id, p.proj]));
@@ -34,7 +34,10 @@ const sb = async (q) => {
 };
 const sbAll = async (q) => { const out = []; for (let off = 0; ; off += 1000) { const rows = await sb(`${q}&offset=${off}&limit=1000`); out.push(...rows); if (rows.length < 1000) return out; } };
 const UA = 'Mozilla/5.0 (Macintosh) Chrome/126';
-export const fpl = async (p) => { for (let a = 0; a < 8; a++) { try { const r = await fetch(`https://fantasy.premierleague.com/api/${p}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(60000) }); if (r.ok) return r.json(); } catch {} await new Promise((s) => setTimeout(s, 3000 * (a + 1))); } throw new Error(p); };
+// Past-gameweek FPL data never changes, so each GET is fetched once per process.
+const fplCache = new Map();
+export const fpl = (p) => { if (!fplCache.has(p)) fplCache.set(p, fplRaw(p).catch((e) => { fplCache.delete(p); throw e; })); return fplCache.get(p); };
+const fplRaw = async (p) => { for (let a = 0; a < 8; a++) { try { const r = await fetch(`https://fantasy.premierleague.com/api/${p}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(60000) }); if (r.ok) return r.json(); } catch {} await new Promise((s) => setTimeout(s, 3000 * (a + 1))); } throw new Error(p); };
 
 export async function loadShared() {
 	const bs = await fpl('bootstrap-static/');

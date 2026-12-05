@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FPL Backtest</title>
+<style>
+	:root {
+		--s0: #080d19; --s1: #0c1221; --s2: #131b2e; --s3: #1a2440; --s4: #243054;
+		--t0: #f8fafc; --t1: #cbd5e1; --t2: #64748b; --t3: #475569;
+		--acc: #6366f1; --accl: #818cf8; --rise: #10b981; --fall: #ef4444; --warn: #f59e0b;
+		--mono: 'SF Mono', ui-monospace, Menlo, monospace;
+	}
+	* { box-sizing: border-box; margin: 0; padding: 0; }
+	body { background: var(--s1); color: var(--t0); font: 13px/1.45 -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; padding: 22px 26px 40px; -webkit-font-smoothing: antialiased; }
+	h1 { font: 700 21px/1.2 'Recoleta', Georgia, serif; }
+	h2 { font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--t2); margin-bottom: 10px; }
+	.sub { color: var(--t2); font-size: 12px; margin-top: 3px; }
+	.top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+	.badge { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--s3); color: var(--t1); }
+	.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--t3); }
+	.badge.run .dot { background: var(--rise); box-shadow: 0 0 0 3px rgba(16,185,129,.2); animation: pulse 1.6s infinite; }
+	.badge.pause .dot { background: var(--warn); }
+	@keyframes pulse { 50% { opacity: .45; } }
+	.grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 14px; }
+	.card { background: var(--s2); border: 1px solid var(--s4); border-radius: 12px; padding: 14px 16px; }
+	.card + .card { margin-top: 14px; }
+	.btns { display: flex; gap: 8px; flex-wrap: wrap; }
+	button { font: inherit; font-weight: 600; font-size: 13px; padding: 8px 16px; border-radius: 8px; border: 1px solid transparent; cursor: pointer; background: var(--acc); color: #fff; }
+	button:hover:not(:disabled) { background: var(--accl); }
+	button.ghost { background: transparent; border-color: var(--s4); color: var(--t1); }
+	button.ghost:hover:not(:disabled) { background: var(--s3); }
+	button:disabled { opacity: .4; cursor: default; }
+	.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 12px; }
+	.kv dt { color: var(--t2); } .kv dd { color: var(--t0); font-family: var(--mono); }
+	.big { display: flex; gap: 22px; margin: 4px 0 14px; }
+	.big div b { display: block; font: 600 20px/1.1 var(--mono); }
+	.big div span { font-size: 11px; color: var(--t2); }
+	.bar { height: 7px; border-radius: 4px; background: var(--s0); overflow: hidden; margin: 5px 0 11px; }
+	.bar i { display: block; height: 100%; background: var(--acc); border-radius: 4px; transition: width .4s; }
+	.grp { font-size: 12px; display: flex; justify-content: space-between; color: var(--t1); }
+	.grp span:last-child { font-family: var(--mono); color: var(--t2); }
+	.set { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; margin-bottom: 12px; }
+	label.f { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--t2); }
+	input, select { font: inherit; font-size: 13px; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--s4); background: var(--s0); color: var(--t0); }
+	input:disabled, select:disabled { opacity: .55; }
+	.chk { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--t1); }
+	.live { font-size: 12px; } .live div { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-top: 1px solid rgba(36,48,84,.5); }
+	.live div:first-child { border-top: 0; } .live span:last-child { font-family: var(--mono); color: var(--t2); }
+	.log { font: 11px/1.5 var(--mono); color: var(--t2); max-height: 190px; overflow: auto; white-space: pre-wrap; }
+	table { width: 100%; border-collapse: collapse; font-size: 12px; }
+	th { font-size: 10px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--t3); text-align: right; padding: 4px 6px; }
+	th:first-child, td:first-child { text-align: left; }
+	td { padding: 5px 6px; text-align: right; font-family: var(--mono); border-top: 1px solid rgba(36,48,84,.5); color: var(--t1); }
+	.note { font-size: 11px; color: var(--t2); margin-top: 8px; line-height: 1.5; }
+	.warn { color: var(--warn); }
+	.muted { color: var(--t3); }
+</style>
+</head>
+<body>
+<div class="top">
+	<div>
+		<h1>FPL Backtest</h1>
+		<p class="sub">Wildcard timing and prediction reliability across many managers. Progress is saved after every solve: pause, quit or close this window at any time.</p>
+	</div>
+	<span id="badge" class="badge"><span class="dot"></span><span id="state">Connecting…</span></span>
+</div>
+
+<div class="grid">
+	<div>
+		<div class="card">
+			<h2>Progress</h2>
+			<div class="big">
+				<div><b id="remain">–</b><span>solves left</span></div>
+				<div><b id="eta">–</b><span>estimated time left</span></div>
+				<div><b id="avg">–</b><span>average solve</span></div>
+			</div>
+			<div id="groups"></div>
+			<div class="btns" style="margin-top:4px">
+				<button id="go">Start</button>
+				<button id="retry" class="ghost" hidden>Retry failed</button>
+				<button id="quit" class="ghost">Quit runner</button>
+			</div>
+			<p class="note" id="hint"></p>
+		</div>
+
+		<div class="card">
+			<h2>Settings</h2>
+			<div class="set">
+				<label class="f">Managers<input id="managers" type="number" min="1" max="200" /></label>
+				<label class="f">Seed (which managers)<input id="seed" type="number" /></label>
+				<label class="f">Decays for the plain backtest<input id="curveDecays" placeholder="0.85, 1, 0.7" /></label>
+				<label class="f">Decay for the paths<input id="pathDecay" type="number" step="0.05" /></label>
+				<label class="f">Stop within (of proven best)
+					<select id="gap"><option value="0">Proven best only</option><option value="0.0005">0.05%</option><option value="0.001">0.1%</option><option value="0.002">0.2%</option><option value="0.005">0.5%</option></select>
+				</label>
+				<label class="f">Time limit per solve (s)<input id="timeLimit" type="number" min="60" step="60" /></label>
+				<label class="f">Solves at once<input id="concurrency" type="number" min="1" max="14" /></label>
+				<label class="f" style="justify-content:flex-end"><span class="chk"><input id="keepAwake" type="checkbox" /> Keep the Mac awake while running</span></label>
+			</div>
+			<p class="note">Solves at once and keeping the Mac awake can be changed at any time; fewer solves at once uses less battery. The rest is fixed once managers are chosen.</p>
+		</div>
+
+		<div class="card">
+			<h2>Running now</h2>
+			<div class="live" id="live"><span class="muted">Nothing running.</span></div>
+		</div>
+
+		<div class="card">
+			<h2>Log</h2>
+			<div class="log" id="log"></div>
+		</div>
+	</div>
+
+	<div>
+		<div class="card">
+			<h2>Bias: wildcard gain by weeks ahead, as % of playing it now</h2>
+			<div id="bias"><span class="muted">No results yet.</span></div>
+			<p class="note">Each row averages every manager and starting week at that decay. A later wildcard that scores well above the figure for its distance is a real signal; one near it is just the usual bias.</p>
+		</div>
+		<div class="card">
+			<h2>Confidence: predicted wildcard benefit vs how it played out</h2>
+			<div id="conf"><span class="muted">No results yet.</span></div>
+			<p class="note">Points over 8 weeks, no decay. Predicted: committing now vs playing by the book, as forecast at the start. Played out: the committed path's points minus the by-the-book path's, with each week re-solved on that week's projections. Typical miss is the average size of the error.</p>
+		</div>
+		<div class="card">
+			<h2>Managers</h2>
+			<div id="mgrs" class="note">Not chosen yet.</div>
+		</div>
+	</div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const post = (url, body) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) }).then((r) => r.json());
+const fmtH = (h) => (h == null ? '–' : h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : `${Math.floor(h)} h ${Math.round((h % 1) * 60)} min`);
+const pct = (v) => (v == null ? '–' : `${Math.round(v * 100)}%`);
+const pts = (v) => (v == null ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2));
+let st = null, editing = false;
+
+const fields = ['managers', 'seed', 'curveDecays', 'pathDecay', 'gap', 'timeLimit', 'concurrency', 'keepAwake'];
+for (const f of fields) {
+	$(f).addEventListener('focus', () => (editing = true));
+	$(f).addEventListener('blur', () => (editing = false));
+	$(f).addEventListener('change', async () => {
+		const v = f === 'keepAwake' ? $(f).checked : f === 'curveDecays' ? $(f).value.split(/[,\s]+/).filter(Boolean).map(Number) : Number($(f).value);
+		st = await post('/settings', { [f]: v }); render();
+	});
+}
+$('go').onclick = async () => {
+	if (!st) return;
+	if (st.phase === 'new') st = await post('/choose');
+	else if (st.phase === 'selecting') st = await post('/cancel-choose');
+	else st = await post(st.running ? '/pause' : '/start');
+	render();
+};
+$('retry').onclick = async () => { st = await post('/retry-failed'); render(); };
+$('quit').onclick = async () => { if (confirm('Stop the runner? Finished work is kept; open FPL Backtest again to carry on.')) { await post('/quit'); $('state').textContent = 'Runner stopped'; } };
+
+function render() {
+	if (!st) return;
+	const s = st.settings, locked = !!st.config;
+	if (!editing) for (const f of fields) {
+		const v = st.config && !['concurrency', 'keepAwake'].includes(f) ? st.config[f] : s[f];
+		if (f === 'keepAwake') $(f).checked = !!v; else $(f).value = Array.isArray(v) ? v.join(', ') : v;
+		$(f).disabled = locked && !['concurrency', 'keepAwake'].includes(f);
+	}
+	$('badge').className = 'badge ' + (st.running ? 'run' : st.phase === 'ready' && st.solvesThisSession ? 'pause' : '');
+	$('state').textContent = st.phase === 'selecting' ? 'Choosing managers' : st.running ? 'Running' : st.phase === 'new' ? 'Not started' : st.remainingSolves === 0 ? 'Finished' : 'Paused';
+	$('go').textContent = st.phase === 'new' ? 'Choose managers' : st.phase === 'selecting' ? 'Stop choosing' : st.running ? 'Pause' : st.solvesThisSession || st.groups.some((g) => g.done) ? 'Resume' : 'Start';
+	$('go').disabled = st.phase === 'ready' && st.remainingSolves === 0 && !st.running;
+	$('retry').hidden = !st.failures.length;
+	$('remain').textContent = st.config ? st.remainingSolves.toLocaleString() : '–';
+	$('eta').textContent = st.running || st.avgSolveSeconds ? fmtH(st.etaHours) : '–';
+	$('avg').textContent = st.avgSolveSeconds ? `${Math.round(st.avgSolveSeconds)} s` : '–';
+	$('hint').innerHTML = st.phase === 'selecting' ? `Checking managers: ${st.selecting.checked} looked at, ${st.selecting.chosen} of ${st.selecting.target} chosen.`
+		: st.phase === 'new' ? 'First choose the managers: random entrants from before GW1 whose squads rebuild exactly, with their first wildcard still unused for at least 4 starting weeks.'
+		: st.failures.length ? `<span class="warn">${st.failures.length} unit(s) failed; see the log. Retry failed re-queues them.</span>`
+		: `Data up to GW${st.config.lastGw}. Time left assumes ${s.concurrency} solves at once and the Mac awake.`;
+	$('groups').innerHTML = st.groups.map((g) => `<div class="grp"><span>${g.label}</span><span>${g.done} / ${g.total}${g.failed ? ` · ${g.failed} failed` : ''}</span></div><div class="bar"><i style="width:${g.total ? (100 * g.done) / g.total : 0}%"></i></div>`).join('');
+	$('live').innerHTML = st.live.length ? st.live.map((l) => `<div><span>${l.label}</span><span>${l.seconds}s</span></div>`).join('') : '<span class="muted">Nothing running.</span>';
+	const lg = $('log'); const atEnd = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 4;
+	lg.textContent = st.log.join('\n'); if (atEnd) lg.scrollTop = lg.scrollHeight;
+	$('mgrs').innerHTML = st.managers ? `${st.managers.length} managers, ${st.managers.reduce((a, m) => a + m.starts, 0)} usable starting weeks.<br>` + st.managers.map((m) => `${m.name} <span class="muted">(${m.id}, ${m.starts})</span>`).join(' · ') : 'Not chosen yet.';
+}
+async function renderResults() {
+	const r = await fetch('/results').then((x) => x.json()).catch(() => null);
+	if (!r) return;
+	if (r.bias.some((b) => b.starts)) {
+		$('bias').innerHTML = `<table><tr><th>Decay</th><th>Starts</th><th>Now best</th>${[1,2,3,4,5,6,7].map((k) => `<th>+${k}</th>`).join('')}</tr>` +
+			r.bias.filter((b) => b.starts).map((b) => `<tr><td>${b.decay}</td><td>${b.starts}</td><td>${Math.round((100 * b.nowBest) / b.starts)}%</td>${b.meanRatio.slice(1).map((v) => `<td>${pct(v)}</td>`).join('')}</tr>`).join('') + '</table>';
+	}
+	if (r.confidence.length) {
+		$('conf').innerHTML = `<table><tr><th>Weeks ahead</th><th>Chains</th><th>Predicted</th><th>Played out</th><th>Avg error</th><th>Typical miss</th><th>Spread</th></tr>` +
+			r.confidence.map((c) => `<tr><td>${c.k}</td><td>${c.chains}</td><td>${pts(c.predicted)}</td><td>${pts(c.played)}</td><td>${pts(c.meanError)}</td><td>${c.meanMiss?.toFixed(2) ?? '–'}</td><td>${c.sdError?.toFixed(2) ?? '–'}</td></tr>`).join('') + '</table>' +
+			(r.checksFailed ? `<p class="note warn">${r.checksFailed} path(s) failed a consistency check: see the log.</p>` : '');
+	}
+}
+async function tick() {
+	try { st = await fetch('/status').then((r) => r.json()); render(); }
+	catch { $('state').textContent = 'Runner not running'; $('badge').className = 'badge'; }
+}
+tick(); renderResults();
+setInterval(tick, 2000); setInterval(renderResults, 15000);
+</script>
+</body>
+</html>
