@@ -33,7 +33,7 @@ mkdirSync(path.join(RUN, 'jobs'), { recursive: true });
 const F = (n) => path.join(RUN, n);
 const SOLVER = path.resolve(here, '../wc_solve_pts.mjs');
 
-const DEFAULTS = { managers: 30, curveDecays: [0.85, 1, 0.7], pathDecay: 0.85, gap: 0, timeLimit: 900, concurrency: Math.max(1, Math.min(8, os.cpus().length - 2)), keepAwake: false, seed: 2027 };
+const DEFAULTS = { managers: 30, curveDecays: [0.85, 1, 0.7], pathDecay: 0.85, gap: 0, timeLimit: 900, concurrency: Math.max(1, Math.min(8, os.cpus().length - 2)), keepAwake: false, seed: 2027, limitManagers: null };
 
 // ─── Log and state ───────────────────────────────────────────────────────
 const logLines = [];
@@ -68,14 +68,16 @@ function allUnits() {
 	const L = config.lastGw, out = [];
 	// 0.85 plain backtest first, then the paths, then the other decays.
 	const decays = [...config.curveDecays].sort((a, b) => (b === config.pathDecay) - (a === config.pathDecay));
-	const curve = (d) => { for (const mg of managers) for (const u of mg.starts) { out.push({ kind: 'curve', m: mg.id, u, d, off: null }); for (let off = 0; off < H; off++) if (u + off <= 19) out.push({ kind: 'curve', m: mg.id, u, d, off }); } };
+	const curve = (d, list = managers) => { for (const mg of list) for (const u of mg.starts) { out.push({ kind: 'curve', m: mg.id, u, d, off: null }); for (let off = 0; off < H; off++) if (u + off <= 19) out.push({ kind: 'curve', m: mg.id, u, d, off }); } };
 	curve(decays[0]);
-	for (const mg of managers) for (const u of mg.starts) {
+	// Paths and the other decays only for the first N managers, if a limit is set.
+	const few = settings.limitManagers ? managers.slice(0, settings.limitManagers) : managers;
+	for (const mg of few) for (const u of mg.starts) {
 		if (u >= L) continue;
 		out.push({ kind: 'hold', m: mg.id, u });
 		for (let k = 1; k <= 7 && u + k <= L; k++) out.push({ kind: 'commit', m: mg.id, u, k });
 	}
-	for (const d of decays.slice(1)) curve(d);
+	for (const d of decays.slice(1)) curve(d, few);
 	// Testing only: paths first.
 	if (process.env.BACKTEST_PATHS_FIRST) out.sort((a, b) => (a.kind === 'curve') - (b.kind === 'curve'));
 	return out;
@@ -294,7 +296,8 @@ http.createServer(async (req, res) => {
 			const b = await body(req);
 			if (req.url === '/settings') {
 				// Concurrency and keep-awake can change at any time; the rest only before a run is set up.
-				for (const k of ['concurrency', 'keepAwake']) if (k in b) settings[k] = b[k];
+				for (const k of ['concurrency', 'keepAwake', 'limitManagers']) if (k in b) settings[k] = b[k] || null;
+				if ('limitManagers' in b && running) { refillQueue(); }
 				if (!config) for (const k of ['managers', 'curveDecays', 'pathDecay', 'gap', 'timeLimit', 'seed']) if (k in b) settings[k] = b[k];
 				settings.concurrency = Math.max(1, Math.min(os.cpus().length, Number(settings.concurrency) || 1));
 				writeFileSync(F('settings.json'), JSON.stringify(settings, null, 1));

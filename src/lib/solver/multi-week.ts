@@ -116,6 +116,10 @@ export function buildMultiModel(req: MultiRequest) {
 			// Holdings: x = original + new
 			row(isOwned ? `${X(p, t)} - ${O(p, t)} - ${N(p, t)} = 0` : `${X(p, t)} - ${N(p, t)} = 0`);
 			if (isOwned) row(t === 0 ? `${O(p, t)} + ${SO(p, t)} = 1` : `${O(p, t)} - ${O(p, t - 1)} + ${SO(p, t)} = 0`);
+			// No selling a player and buying him back in the same week: FPL treats that as no
+			// move. It costs no points, so the solver would otherwise do it arbitrarily in
+			// a Wildcard week, moving money out of the bank.
+			if (isOwned) row(`${SO(p, t)} + ${B(p, t)} <= 1`);
 			row(t === 0 ? `${N(p, t)} - ${B(p, t)} + ${SN(p, t)} = 0` : `${N(p, t)} - ${N(p, t - 1)} - ${B(p, t)} + ${SN(p, t)} = 0`);
 			// Can only sell a plan purchase made in an earlier week.
 			row(t === 0 ? `${SN(p, t)} <= 0` : `${SN(p, t)} - ${N(p, t - 1)} <= 0`);
