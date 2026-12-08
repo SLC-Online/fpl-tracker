@@ -169,6 +169,7 @@ async function runUnit(x) {
 
 // ─── Scheduler ───────────────────────────────────────────────────────────
 let queue = [];
+const aborts = [], retries = new Map();
 function refillQueue() {
 	const done = doneKeys(), failed = new Set(failures.map((f) => f.key));
 	queue = allUnits().filter((x) => !done.has(keyOf(x)) && !failed.has(keyOf(x)) && !live.has(keyOf(x)));
@@ -181,6 +182,19 @@ function pump() {
 		runUnit(x).then(() => { live.delete(key); pump(); }).catch((e) => {
 			live.delete(key);
 			if (e.paused) return;
+			// A solver that aborts on start-up (SIGABRT) is the Mac running out of
+			// memory, not a bad job: put it back and wait. If aborts pile up, pause
+			// the whole run rather than burn through the queue.
+			if (/SIGABRT/.test(e.message)) {
+				const now = Date.now();
+				aborts.push(now); while (aborts.length && now - aborts[0] > 120000) aborts.shift();
+				const n = (retries.get(key) ?? 0) + 1; retries.set(key, n);
+				if (aborts.length >= 6) {
+					log(`${aborts.length} solver aborts in 2 minutes: the Mac looks short of memory. Pausing; press Resume when it's freer.`);
+					queue.unshift(x); pause(); return;
+				}
+				if (n <= 5) { log(`${key}: solver aborted (try ${n}), retrying in 2 minutes`); setTimeout(() => { if (running) { queue.unshift(x); pump(); } }, 120000); return; }
+			}
 			failures.push({ key, error: e.message, at: new Date().toISOString() });
 			appendFileSync(F('failures.jsonl'), JSON.stringify(failures.at(-1)) + '\n');
 			log(`FAILED ${key}: ${e.message}`);
