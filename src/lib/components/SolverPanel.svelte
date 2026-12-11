@@ -437,6 +437,7 @@
 				{bank}
 				{freeTransfers}
 				{weights}
+				{decay}
 				gws={horizon}
 				{rules}
 				{chipsAvailable}

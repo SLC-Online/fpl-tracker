@@ -50,12 +50,15 @@ export async function loadShared() {
 	const withRows = new Set((await sbAll('player_snapshots?select=snapshot_id&element_id=eq.1&order=snapshot_id')).map((r) => r.snapshot_id));
 	for (const s of snaps) s.hasPrices = withRows.has(s.snapshot_id);
 	const { priceAt, pricesBetween } = makePriceAt(startPrice, changes, snaps);
+	const S0 = 'season start';
 	const priceCache = new Map(), projCache = new Map();
 	// Market prices at GW u's deadline: the last snapshot with prices before it.
 	function pricesFor(u) {
 		if (!priceCache.has(u)) priceCache.set(u, (async () => {
 			const cut = PIN[u]?.pricesBefore ?? deadline.get(u);
 			const s = snaps.filter((x) => x.hasPrices && new Date(x.timestamp) < new Date(cut)).pop();
+			// Before our first snapshot (GW1): season-start prices, which can't change before the GW1 deadline.
+			if (!s) return { at: S0, prices: new Map(startPrice) };
 			const rows = await sbAll(`player_snapshots?select=element_id,now_cost&snapshot_id=eq.${s.snapshot_id}&order=element_id`);
 			return { at: s.timestamp, prices: new Map(rows.map((r) => [r.element_id, r.now_cost])) };
 		})());

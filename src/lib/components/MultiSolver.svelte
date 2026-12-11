@@ -5,6 +5,7 @@
 	import type { ChipName, MultiRequest, MultiResult } from '$lib/solver/multi-week';
 	import type { MultiIn, MultiOut } from '$lib/solver/multi.worker';
 	import { CHIP_LABEL } from '$lib/plan';
+	import { wildcardFactor, wildcardTimingApplies } from '$lib/solver/wildcard-timing';
 
 	export interface ChipWindowAvail { name: string; start: number; stop: number }
 	export interface MultiPlan { schedule: Record<number, ChipName>; result: MultiResult; gws: number[] }
@@ -15,6 +16,7 @@
 		bank: number;
 		freeTransfers: number;
 		weights: number[];
+		decay: number;
 		gws: number[];               // the horizon
 		rules: FplRules;
 		chipsAvailable: ChipWindowAvail[];
@@ -26,7 +28,7 @@
 		/** This device's speed relative to the reference machine (1 = same, 2 = half as fast) */
 		speedFactor?: number;
 	}
-	let { players, squadIds, bank, freeTransfers, weights, gws, rules, chipsAvailable, baseTwxp, name, canRun, blocked, onUsePlan, speedFactor = 1 }: Props = $props();
+	let { players, squadIds, bank, freeTransfers, weights, decay, gws, rules, chipsAvailable, baseTwxp, name, canRun, blocked, onUsePlan, speedFactor = 1 }: Props = $props();
 
 	// ─── Settings ──────────────────────────────────────────────────────────
 	let maxPerWeek = $state<number | null>(null);
@@ -179,7 +181,37 @@
 		}
 	}
 
-	let sorted = $derived([...jobs].sort((a, b) => (b.best ?? -Infinity) - (a.best ?? -Infinity)));
+	// Wildcard timing. A later wildcard has fewer weeks inside the window to
+	// pay back, so its raw figure undersells it. Its gain over the same plan
+	// without it is scaled up by the backtested curve (wildcard-timing.ts) to
+	// compare fairly with one played now. Needs that plan in the run, and an
+	// 8-week window; otherwise the raw figure stands.
+	type Timing = { net: number; raw: number; week: number; factor: number; firm: boolean };
+	const keyOfSchedule = (s: Record<number, ChipName>) => JSON.stringify(Object.entries(s).sort((a, b) => +a[0] - +b[0]));
+	let timingOn = $derived(wildcardTimingApplies(gws.length, decay));
+	let timing = $derived.by(() => {
+		const out = new Map<string, Timing>();
+		if (!timingOn) return out;
+		const byKey = new Map(jobs.map((j) => [keyOfSchedule(j.schedule), j]));
+		for (const j of jobs) {
+			const wc = Object.entries(j.schedule).filter(([, n]) => n === 'wildcard');
+			if (wc.length !== 1 || j.best === null) continue;
+			const t = +wc[0][0];
+			if (t === 0) continue;
+			const without = { ...j.schedule };
+			delete without[t];
+			const b = byKey.get(keyOfSchedule(without));
+			if (!b || b.best === null) continue;
+			const factor = wildcardFactor(t, decay);
+			out.set(j.id, { net: b.best - baseTwxp + (j.best - b.best) / factor, raw: j.best - baseTwxp, week: gws[t], factor, firm: b.state === 'done' && b.result?.status === 'Optimal' });
+		}
+		return out;
+	});
+	const score = (j: Job) => timing.get(j.id)?.net ?? net(j.best);
+	let laterWildcards = $derived(jobs.some((j) => Object.entries(j.schedule).some(([t, n]) => n === 'wildcard' && +t > 0)));
+	let unadjusted = $derived(laterWildcards && jobs.some((j) => Object.entries(j.schedule).some(([t, n]) => n === 'wildcard' && +t > 0) && j.best !== null && !timing.has(j.id)));
+
+	let sorted = $derived([...jobs].sort((a, b) => (score(b) ?? -Infinity) - (score(a) ?? -Infinity)));
 	let doneCount = $derived(jobs.filter((j) => j.state === 'done').length);
 	const net = (v: number | null) => (v === null ? null : v - baseTwxp);
 	const fmtNet = (v: number | null) => (v === null ? '—' : `${v > 0.0049 ? '+' : v < -0.0049 ? '−' : ''}${formatPts(Math.abs(v))}`);
@@ -268,6 +300,7 @@
 			{#each sorted as j (j.id)}
 				{@const open = expanded === j.id}
 				{@const proven = j.state === 'done' && j.result?.status === 'Optimal'}
+				{@const tm = timing.get(j.id)}
 				<div class="ms-row" class:is-open={open}>
 					<button class="ms-row-head" disabled={j.state !== 'done'} onclick={() => (expanded = open ? null : j.id)}>
 						<span class="ms-row-label">{j.label}</span>
@@ -278,7 +311,13 @@
 							{:else if proven}Proven best
 							{:else}Best found · at most {fmtNet(net(j.bound))}{/if}
 						</span>
-						<span class="ms-row-net" class:pos={(net(j.best) ?? 0) > 0.0049}>{fmtNet(net(j.best))}</span>
+						{#if tm}
+							<span class="ms-row-net ms-row-net--adj" class:pos={tm.net > 0.0049} title="Played in GW{tm.week}, this wildcard has fewer of the {gws.length} weeks to pay back. Its gain over the same plan without it is scaled up ×{(1 / tm.factor).toFixed(2)} to compare fairly with a wildcard now. Unadjusted: {fmtNet(tm.raw)}.{tm.firm ? '' : ' The plan without it isn\'t proven best yet, so this is less certain.'}">
+								{fmtNet(tm.net)}<span class="ms-row-raw">{fmtNet(tm.raw)}</span>
+							</span>
+						{:else}
+							<span class="ms-row-net" class:pos={(net(j.best) ?? 0) > 0.0049}>{fmtNet(net(j.best))}</span>
+						{/if}
 					</button>
 					{#if open && j.result}
 						<div class="ms-plan">
@@ -317,7 +356,17 @@
 					{/if}
 				</div>
 			{/each}
-			<p class="ms-foot">Net is the change in time-weighted points over {gws.length} weeks after hits, against keeping your team. “At most” is the most any plan with those chips could score.</p>
+			<p class="ms-foot">
+				Net is the change in time-weighted points over {gws.length} weeks after hits, against keeping your team. “At most” is the most any plan with those chips could score.
+				{#if timing.size}
+					A later wildcard has fewer weeks in the window to pay back, so its figure is adjusted to compare fairly with one played now, and the plans are ranked on it. The solver's own figure is underneath.
+				{/if}
+				{#if laterWildcards && !timingOn}
+					Wildcard timing is only adjusted for 8-week plans, so later wildcards here look worse than they are.
+				{:else if unadjusted}
+					To adjust a wildcard for timing, include the same plan without it (set the Wildcard to “Solver picks the week”).
+				{/if}
+			</p>
 		</div>
 	{/if}
 </div>
@@ -351,13 +400,15 @@
 	.ms-results { display: flex; flex-direction: column; gap: 4px; }
 	.ms-row { background: var(--color-surface-2); border: 1px solid var(--color-surface-4); border-radius: 8px; overflow: hidden; }
 	.ms-row.is-open { border-color: rgba(129, 140, 248, 0.6); }
-	.ms-row-head { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto 64px; align-items: center; gap: 10px; padding: 10px 12px; text-align: left; }
+	.ms-row-head { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto 68px; align-items: center; gap: 10px; padding: 10px 12px; text-align: left; }
 	.ms-row-head:hover:not(:disabled) { background: var(--color-surface-3); }
 	.ms-row-head:disabled { cursor: default; }
 	.ms-row-label { font-size: 13px; font-weight: 600; color: var(--color-text-0); }
 	.ms-row-status { font-size: 11px; color: var(--color-text-2); white-space: nowrap; }
 	.ms-row-net { font-family: var(--font-mono); font-size: 14px; font-weight: 600; color: var(--color-text-1); text-align: right; }
 	.ms-row-net.pos { color: var(--color-rise); }
+	.ms-row-net--adj { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; cursor: help; }
+	.ms-row-raw { font-size: 10px; font-weight: 400; color: var(--color-text-3); }
 	.ms-plan { border-top: 1px solid var(--color-surface-4); padding: 8px 12px 12px; background: rgba(8, 13, 25, 0.35); }
 	.ms-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 	.ms-table th { font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--color-text-3); text-align: left; padding: 4px 4px 6px; }

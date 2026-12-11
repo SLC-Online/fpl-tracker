@@ -68,14 +68,15 @@ function allUnits() {
 	const L = config.lastGw, out = [];
 	// 0.85 plain backtest first, then the paths, then the other decays.
 	const decays = [...config.curveDecays].sort((a, b) => (b === config.pathDecay) - (a === config.pathDecay));
-	const curve = (d, list = managers) => { for (const mg of list) for (const u of mg.starts) { out.push({ kind: 'curve', m: mg.id, u, d, off: null }); for (let off = 0; off < H; off++) if (u + off <= 19) out.push({ kind: 'curve', m: mg.id, u, d, off }); } };
+	const curve = (d, list = managers) => { for (const mg of list) for (const u of mg.starts) { out.push({ kind: 'curve', m: mg.id, u, d, off: null }); for (let off = 0; off < Math.min(H, (config.maxK ?? 7) + 1); off++) if (u + off <= 19) out.push({ kind: 'curve', m: mg.id, u, d, off }); } };
 	curve(decays[0]);
 	// Paths and the other decays only for the first N managers, if a limit is set.
 	const few = settings.limitManagers ? managers.slice(0, settings.limitManagers) : managers;
 	for (const mg of few) for (const u of mg.starts) {
 		if (u >= L) continue;
 		out.push({ kind: 'hold', m: mg.id, u });
-		for (let k = 1; k <= 7 && u + k <= L; k++) out.push({ kind: 'commit', m: mg.id, u, k });
+		// k = 0: wildcard played straight away, then by the book (the 'now' option).
+		for (let k = 0; k <= (config.maxK ?? 7) && u + k <= L; k++) out.push({ kind: 'commit', m: mg.id, u, k });
 	}
 	for (const d of decays.slice(1)) curve(d, few);
 	// Testing only: paths first.
@@ -177,7 +178,7 @@ function refillQueue() {
 function pump() {
 	while (running && live.size < settings.concurrency && queue.length) {
 		const x = queue.shift(); const key = keyOf(x);
-		const label = x.kind === 'curve' ? `${x.m} · from GW${x.u} · decay ${x.d} · ${x.off === null ? 'no wildcard' : `wildcard GW${x.u + x.off}`}` : x.kind === 'hold' ? `${x.m} · from GW${x.u} · by the book` : `${x.m} · from GW${x.u} · committed to wildcard GW${x.u + x.k}`;
+		const label = x.kind === 'curve' ? `${x.m} · from GW${x.u} · decay ${x.d} · ${x.off === null ? 'no wildcard' : `wildcard GW${x.u + x.off}`}` : x.kind === 'hold' ? `${x.m} · from GW${x.u} · by the book` : x.k === 0 ? `${x.m} · from GW${x.u} · wildcard now, then by the book` : `${x.m} · from GW${x.u} · committed to wildcard GW${x.u + x.k}`;
 		live.set(key, { label, started: Date.now(), child: null, unit: x });
 		runUnit(x).then(() => { live.delete(key); pump(); }).catch((e) => {
 			live.delete(key);
