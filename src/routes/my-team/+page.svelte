@@ -1559,6 +1559,7 @@
 							bind:week={viewWeek}
 							bind:weeks={horizonWeeks}
 							bind:decay
+							rulesKey={managerId}
 							chipsAvailable={chipWindows}
 							onUseMultiPlan={useMultiPlan}
 							onPreview={onSolverPreview}

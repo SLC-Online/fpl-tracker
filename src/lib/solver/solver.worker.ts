@@ -24,6 +24,8 @@ export interface RunRequest {
 	topN: number;
 	wildcard: boolean;
 	hideNoGain: boolean;
+	keepIds: number[];
+	avoidIds: number[];
 }
 
 export interface WorkerPlan extends RankedPlan { proven: boolean }
@@ -75,7 +77,8 @@ function mipRanked(highs: any, req: RunRequest, players: SolverPlayer[], transfe
 	for (let k = 0; k < maxSolves && plans.length < req.topN; k++) {
 		const r = solve(highs, {
 			players, squadIds: req.squadIds, bank: req.bank, freeTransfers: req.freeTransfers,
-			weights: req.weights, rules: req.rules, transfers, exclude, timeLimitSeconds: 120
+			weights: req.weights, rules: req.rules, transfers, exclude, timeLimitSeconds: 120,
+			keepIds: req.keepIds, avoidIds: req.avoidIds
 		});
 		if (r.squadIds.length !== req.rules.squadSize) break;
 		exclude.push(r.squadIds);
@@ -119,6 +122,7 @@ self.onmessage = async (ev: MessageEvent<RunRequest>) => {
 				// one row instead of filling the list.
 				groupTies: !req.hideNoGain,
 				hideNoGain: req.hideNoGain,
+				keepIds: req.keepIds, avoidIds: req.avoidIds,
 				onDepth: (depth, plans) => {
 					post({ type: 'depth', depth, plans: plans.map((p) => ({ ...p, proven: true })), ms: performance.now() - tDepth });
 					tDepth = performance.now();

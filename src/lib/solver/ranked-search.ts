@@ -30,6 +30,9 @@ export interface RankedRequest {
 	 * Moves that pay for another move are kept: undoing them isn't affordable.
 	 */
 	hideNoGain?: boolean;
+	/** Player rules: owned players that can't be sold, players that can't be bought. */
+	keepIds?: number[];
+	avoidIds?: number[];
 	/**
 	 * Count plans that tie exactly and differ only in who comes in for one
 	 * player as one entry: later ones are attached to the first as `alts`.
@@ -80,7 +83,9 @@ export function rankedSearch(req: RankedRequest): RankedResult {
 	// Candidates per position, best first (same order as the brute force).
 	const cands: Record<number, SolverPlayer[]> = {};
 	for (const pos of Object.keys(rules.positions).map(Number)) cands[pos] = [];
-	for (const p of req.players) if (!owned.has(p.id) && p.hasProj) cands[p.pos].push(p);
+	const avoid = new Set(req.avoidIds ?? []);
+	const keep = new Set(req.keepIds ?? []);
+	for (const p of req.players) if (!owned.has(p.id) && p.hasProj && !avoid.has(p.id)) cands[p.pos].push(p);
 	const tw = (p: SolverPlayer) => { let s = 0; for (let t = 0; t < W; t++) s += (p.proj[t] ?? 0) * weights[t]; return s; };
 	for (const list of Object.values(cands)) { const m = new Map(list.map((p) => [p, tw(p)])); list.sort((a, b) => m.get(b)! - m.get(a)!); }
 
@@ -144,7 +149,7 @@ export function rankedSearch(req: RankedRequest): RankedResult {
 			if (best.length > req.topN) best.pop();
 		};
 
-		const ordered = [...combinations(current, depth)];
+		const ordered = [...combinations(current.filter((p) => !keep.has(p.id)), depth)];
 		const rootBound = new Map<SolverPlayer[], number>();
 		const outIndex = new Map(ordered.map((o, i) => [o, i]));
 		const searchOne = (outs: SolverPlayer[], onlyBound: boolean): number => {

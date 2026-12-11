@@ -136,6 +136,9 @@ export interface SolveRequest {
 	exclude?: number[][];
 	/** Extra HiGHS options (tuning). */
 	highsOptions?: Record<string, unknown>;
+	/** Player rules: owned players that can't be sold, players that can't be bought. */
+	keepIds?: number[];
+	avoidIds?: number[];
 }
 
 export interface SolveResult {
@@ -268,6 +271,11 @@ export function buildModel(req: SolveRequest): { lp: string; variables: number; 
 		else budget.push(`${num(p.cost)} ${x(p)}`);
 	}
 	row('budget', `${budget.join(' + ')} <= ${num(req.bank + ownedSell)}`);
+
+	// Player rules
+	const inPool = new Set(pool.map((p) => p.id));
+	for (const id of req.keepIds ?? []) if (owned.has(id) && inPool.has(id)) row(`keep${id}`, `x${id} = 1`);
+	for (const id of req.avoidIds ?? []) if (!owned.has(id) && inPool.has(id)) row(`avoid${id}`, `x${id} = 0`);
 
 	// Transfers = number of new players bought
 	const bought = pool.filter((p) => !owned.has(p.id)).map(x);

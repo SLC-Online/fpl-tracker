@@ -10,6 +10,7 @@
 	import type { RunRequest, WorkerMessage, WorkerPlan } from '$lib/solver/solver.worker';
 	import { groupPlans } from '$lib/solver/group-plans';
 	import MultiSolver, { type ChipWindowAvail, type MultiPlan } from './MultiSolver.svelte';
+	import { loadRules, saveRules, describeRule, defaultFreeHitExempt, multiRules, weekRules, type PlayerRule, type RuleWhen } from '$lib/player-rules';
 
 	export interface SolverPreview {
 		squadIds: number[];
@@ -40,11 +41,50 @@
 		/** Weeks ahead and decay, shared with the planner so figures agree */
 		weeks?: number;
 		decay?: number;
+		/** Whose player rules to load and save (the manager id) */
+		rulesKey?: string;
 	}
 
-	let { squad, sellingOptions, bank, freeTransfers, allPlayers, allPlayersLoaded, previewKey, onPreview, onUsePlan, onShowPitch, week = $bindable(0), chipsAvailable = [], onUseMultiPlan, weeks = $bindable(8), decay = $bindable(0.85) }: Props = $props();
+	let { squad, sellingOptions, bank, freeTransfers, allPlayers, allPlayersLoaded, previewKey, onPreview, onUsePlan, onShowPitch, week = $bindable(0), chipsAvailable = [], onUseMultiPlan, weeks = $bindable(8), decay = $bindable(0.85), rulesKey = '' }: Props = $props();
 
 	let mode = $state<'now' | 'weeks'>('now');
+
+	// ─── Player rules ──────────────────────────────────────────────────────
+	let playerRules = $state<PlayerRule[]>([]);
+	$effect(() => { playerRules = loadRules(rulesKey); });
+	function setRules(next: PlayerRule[]) { playerRules = next; saveRules(rulesKey, next); }
+	let adding = $state(false);
+	let ruleQuery = $state('');
+	let rulePick = $state<number | null>(null);
+	let ruleWhen = $state<RuleWhen>('always');
+	let ruleGw = $state(0);
+	let ruleFh = $state(true);
+	const owns = (id: number) => squad.some((p) => p.element_id === id);
+	const ruleName = (id: number) => byId.get(id)?.web_name ?? squad.find((p) => p.element_id === id)?.web_name ?? '…';
+	const fold = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+	let ruleMatches = $derived.by(() => {
+		const q = fold(ruleQuery.trim());
+		if (!q) return [];
+		const taken = new Set(playerRules.map((r) => r.id));
+		return allPlayers
+			.filter((p) => !taken.has(p.element_id) && fold(`${p.web_name} ${p.first_name ?? ''} ${p.second_name ?? ''}`).includes(q))
+			.sort((a, b) => Number(owns(b.element_id)) - Number(owns(a.element_id)) || (b.now_cost ?? 0) - (a.now_cost ?? 0))
+			.slice(0, 6);
+	});
+	function startRule(id: number) {
+		rulePick = id;
+		ruleQuery = '';
+		ruleWhen = 'always';
+		ruleGw = horizon[1] ?? horizon[0] ?? 0;
+		ruleFh = defaultFreeHitExempt(owns(id) ? 'keep' : 'avoid');
+	}
+	function addRule() {
+		if (rulePick === null) return;
+		const kind = owns(rulePick) ? 'keep' : 'avoid';
+		setRules([...playerRules, { id: rulePick, kind, when: ruleWhen, gw: ruleGw, freeHitExempt: ruleFh }]);
+		rulePick = null;
+		adding = false;
+	}
 
 	// ─── Settings ──────────────────────────────────────────────────────────
 	let maxTransfers = $state(2);
@@ -77,6 +117,8 @@
 	});
 	let horizon = $derived(gws.slice(0, weeks));
 	let weights = $derived(horizon.map((_, i) => Math.pow(decay, i)));
+	let multiPlayerRules = $derived(multiRules(playerRules, horizon));
+	let nowRules = $derived(weekRules(playerRules, horizon[0] ?? 0));
 
 	// Unclear selling prices the user has confirmed (FPL app > Transfers).
 	let confirmed = $state(new Map<number, number>());
@@ -165,7 +207,7 @@
 	let worker: Worker | null = null;
 	let timer: ReturnType<typeof setInterval> | null = null;
 
-	let fingerprint = $derived(JSON.stringify([squadIds, bank, freeTransfers, maxTransfers, topN, weeks, decay, wildcard, showNoGain, [...confirmed]]));
+	let fingerprint = $derived(JSON.stringify([squadIds, bank, freeTransfers, maxTransfers, topN, weeks, decay, wildcard, showNoGain, [...confirmed], nowRules]));
 	let stale = $derived(ranFor !== '' && ranFor !== fingerprint && !running);
 	let canRun = $derived(!!rules && allPlayersLoaded && unconfirmed.length === 0 && (maxTransfers > 0 || wildcard));
 
@@ -208,7 +250,8 @@
 			type: 'run',
 			players: solverPlayers.map((p) => ({ ...p, proj: [...p.proj] })),
 			squadIds, bank, freeTransfers, weights, rules: $state.snapshot(rules) as FplRules,
-			maxTransfers, topN, wildcard, hideNoGain: !showNoGain
+			maxTransfers, topN, wildcard, hideNoGain: !showNoGain,
+			keepIds: [...nowRules.keepIds], avoidIds: [...nowRules.avoidIds]
 		};
 		worker.postMessage(req);
 	}
@@ -429,6 +472,68 @@
 		</label>
 	</div>
 
+	<div class="sp-card sp-rules">
+		<div class="sp-rules-head">
+			<span class="sp-label">Player rules</span>
+			{#if !adding}<button class="sp-rules-add" onclick={() => { adding = true; rulePick = null; ruleQuery = ''; }}>Add</button>{/if}
+		</div>
+		{#if playerRules.length}
+			<ul class="sp-rules-list">
+				{#each playerRules as r, i (r.id)}
+					<li>
+						<span class="sp-rules-name">{ruleName(r.id)}</span>
+						<span class="sp-rules-what" class:keep={r.kind === 'keep'}>{describeRule(r)}</span>
+						<button class="sp-rules-x" aria-label="Remove rule for {ruleName(r.id)}" onclick={() => setRules(playerRules.filter((_, j) => j !== i))}>×</button>
+					</li>
+				{/each}
+			</ul>
+		{:else if !adding}
+			<p class="sp-rules-empty">Players the solver mustn't sell or buy. None set.</p>
+		{/if}
+		{#if adding}
+			<div class="sp-rules-form">
+				{#if rulePick === null}
+					<!-- svelte-ignore a11y_autofocus -->
+					<input class="sp-select" placeholder="Player name" bind:value={ruleQuery} autofocus />
+					{#if ruleMatches.length}
+						<div class="sp-rules-matches">
+							{#each ruleMatches as p (p.element_id)}
+								<button onclick={() => startRule(p.element_id)}>
+									<span>{p.web_name}</span>
+									<span class="sp-rules-meta">{owns(p.element_id) ? 'in your squad' : `£${(p.now_cost / 10).toFixed(1)}m`}</span>
+								</button>
+							{/each}
+						</div>
+					{/if}
+					<button class="sp-rules-cancel" onclick={() => (adding = false)}>Cancel</button>
+				{:else}
+					{@const keep = owns(rulePick)}
+					<div class="sp-rules-row">
+						<strong>{keep ? 'Don’t sell' : 'Don’t buy'} {ruleName(rulePick)}</strong>
+						<select class="sp-select sp-rules-when" bind:value={ruleWhen}>
+							<option value="always">in any week</option>
+							<option value="before">before</option>
+							<option value="after">after</option>
+						</select>
+						{#if ruleWhen !== 'always'}
+							<select class="sp-select sp-rules-gw" bind:value={ruleGw}>
+								{#each horizon as g}<option value={g}>GW{g}</option>{/each}
+							</select>
+						{/if}
+					</div>
+					<label class="sp-check">
+						<input type="checkbox" bind:checked={ruleFh} />
+						<span>{keep ? 'A Free Hit squad may leave him out' : 'A Free Hit squad may still pick him'}</span>
+					</label>
+					<div class="sp-rules-row">
+						<button class="sp-btn" onclick={addRule}>Add rule</button>
+						<button class="sp-rules-cancel" onclick={() => { rulePick = null; adding = false; }}>Cancel</button>
+					</div>
+				{/if}
+			</div>
+		{/if}
+	</div>
+
 	{#if mode === 'weeks'}
 		{#if rules}
 			<MultiSolver
@@ -438,6 +543,7 @@
 				{freeTransfers}
 				{weights}
 				{decay}
+				playerRules={multiPlayerRules}
 				gws={horizon}
 				{rules}
 				{chipsAvailable}
@@ -628,6 +734,29 @@
 	.sp-mode:hover { background: var(--color-surface-3); }
 	.sp-mode.on { border-color: var(--color-accent); background: var(--color-accent-glow); }
 	.sp-shared { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+	.sp-rules { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; }
+	.sp-rules-head { display: flex; align-items: center; justify-content: space-between; }
+	.sp-rules-add { font-size: 12px; font-weight: 600; color: var(--color-accent-light); }
+	.sp-rules-add:hover { color: var(--color-text-0); }
+	.sp-rules-empty { font-size: 12px; color: var(--color-text-3); }
+	.sp-rules-list { display: flex; flex-direction: column; gap: 2px; }
+	.sp-rules-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: 8px; font-size: 12px; padding: 3px 0; }
+	.sp-rules-name { color: var(--color-text-0); font-weight: 600; }
+	.sp-rules-what { color: var(--color-text-2); }
+	.sp-rules-x { color: var(--color-text-3); font-size: 15px; line-height: 1; padding: 0 2px; }
+	.sp-rules-x:hover { color: var(--color-fall); }
+	.sp-rules-form { display: flex; flex-direction: column; gap: 8px; }
+	.sp-rules-matches { display: flex; flex-direction: column; border: 1px solid var(--color-surface-4); border-radius: 8px; overflow: hidden; }
+	.sp-rules-matches button { display: flex; justify-content: space-between; gap: 8px; padding: 7px 10px; font-size: 12px; color: var(--color-text-0); text-align: left; }
+	.sp-rules-matches button + button { border-top: 1px solid var(--color-surface-4); }
+	.sp-rules-matches button:hover { background: var(--color-surface-3); }
+	.sp-rules-meta { color: var(--color-text-3); font-size: 11px; }
+	.sp-rules-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--color-text-0); }
+	.sp-rules-row strong { font-weight: 600; }
+	.sp-rules-row .sp-select { width: auto; }
+	.sp-rules-cancel { font-size: 12px; color: var(--color-text-2); }
+	.sp-rules-form > .sp-rules-cancel { align-self: flex-start; }
+	.sp-rules-cancel:hover { color: var(--color-text-0); }
 	.sp-select {
 		width: 100%;
 		padding: 7px 8px;

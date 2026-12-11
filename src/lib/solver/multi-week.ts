@@ -39,7 +39,23 @@ export interface MultiRequest {
 	 * one model choose, and gives a like-for-like comparison of the options.
 	 */
 	schedule?: Record<number, ChipName>;
+	/**
+	 * Chips the solver places itself, alongside any fixed `schedule`: one
+	 * entry per chip window (a chip can have two windows in the horizon, e.g.
+	 * either side of GW19/20), each used at most once, or exactly once if it
+	 * must be (it expires inside the horizon).
+	 */
+	chipWindows?: { name: ChipName; weeks: number[]; mustUse: boolean }[];
 	maxTransfersPerWeek?: number;       // optional cap to keep plans sensible
+	/**
+	 * Player rules (week indices into the horizon):
+	 *  keep:  he can't be sold in these weeks; inFreeHit = he must also be in
+	 *         a Free Hit squad played in them (while he's owned).
+	 *  avoid: he can't be bought in these weeks; inFreeHit = nor picked for a
+	 *         Free Hit squad in them.
+	 */
+	keep?: { id: number; weeks: number[]; inFreeHit: boolean }[];
+	avoid?: { id: number; weeks: number[]; inFreeHit: boolean }[];
 	timeLimitSeconds?: number;
 	/** Squad-week sets to rule out (for next-best alternatives): each entry is the full plan's buys. */
 	excludePlans?: { t: number; id: number }[][];
@@ -78,9 +94,10 @@ export function buildMultiModel(req: MultiRequest) {
 	const pool = req.players.filter((p) => owned.has(p.id) || p.hasProj);
 	const chips = req.chips ?? {};
 	const sched = req.schedule;
-	const chipWeeks = (c: ChipName) => sched
-		? new Set(Object.entries(sched).filter(([, n]) => n === c).map(([t]) => +t))
-		: new Set(chips[c]?.weeks ?? []);
+	const chipWeeks = (c: ChipName) => new Set([
+		...(sched ? Object.entries(sched).filter(([, n]) => n === c).map(([t]) => +t) : chips[c]?.weeks ?? []),
+		...(req.chipWindows ?? []).filter((w) => w.name === c).flatMap((w) => w.weeks)
+	]);
 	const WC = chipWeeks('wildcard'), FH = chipWeeks('freehit'), BB = chipWeeks('bboost'), TC = chipWeeks('3xc');
 	const maxFt = rules.maxBankedFreeTransfers;
 	const squadN = rules.squadSize;
@@ -228,6 +245,39 @@ export function buildMultiModel(req: MultiRequest) {
 		const spec = chips[name];
 		if (!spec || !spec.weeks.length) continue;
 		row(`${spec.weeks.map((t) => `${tag}_${t}`).join(' + ')} ${spec.mustUse ? '=' : '<='} 1`);
+	}
+	// Player rules
+	{
+		const byId = new Map(pool.map((p) => [p.id, p]));
+		for (const k of req.keep ?? []) {
+			const p = byId.get(k.id);
+			if (!p) continue;
+			for (const t of k.weeks) {
+				if (t < 0 || t >= T) continue;
+				if (owned.has(p.id)) row(`${SO(p, t)} = 0`);
+				row(`${SN(p, t)} = 0`);
+				if (k.inFreeHit && FH.has(t)) row(`${Z(p, t)} - ${X(p, t)} - fh_${t} >= -1`);
+			}
+		}
+		for (const a of req.avoid ?? []) {
+			const p = byId.get(a.id);
+			if (!p) continue;
+			for (const t of a.weeks) {
+				if (t < 0 || t >= T) continue;
+				row(`${B(p, t)} = 0`);
+				if (a.inFreeHit && FH.has(t)) row(`${Z(p, t)} = 0`);
+			}
+		}
+	}
+	// Solver-placed chip windows
+	{
+		const tag: Record<ChipName, string> = { wildcard: 'wc', freehit: 'fh', bboost: 'bb', '3xc': 'tc' };
+		for (const w of req.chipWindows ?? []) {
+			if (!w.weeks.length) continue;
+			row(`${w.weeks.map((t) => `${tag[w.name]}_${t}`).join(' + ')} ${w.mustUse ? '=' : '<='} 1`);
+		}
+		// No Free Hits in back-to-back weeks (only possible across two windows)
+		for (let t = 0; t + 1 < T; t++) if (FH.has(t) && FH.has(t + 1)) row(`fh_${t} + fh_${t + 1} <= 1`);
 	}
 	// Ruled-out plans (for alternatives): not all of the same buys again.
 	for (const plan of req.excludePlans ?? []) {
@@ -378,6 +428,9 @@ export function delayFreeMoves(req: MultiRequest, res: MultiResult): MultiResult
 				if (!Number.isFinite(mv.in)) continue;
 				// The incoming player mustn't be sold again next week.
 				if (weeks[t + 1].transfers.some((x) => x.out === mv.in)) continue;
+				// Nor may the delay break a player rule.
+				if ((req.keep ?? []).some((k) => k.id === mv.out && k.weeks.includes(t + 1))) continue;
+				if ((req.avoid ?? []).some((a) => a.id === mv.in && a.weeks.includes(t + 1))) continue;
 				const trial = weeks.map((w) => ({ ...w, transfers: [...w.transfers] }));
 				trial[t].transfers = trial[t].transfers.filter((x) => x !== mv);
 				trial[t + 1].transfers = [...trial[t + 1].transfers, mv];

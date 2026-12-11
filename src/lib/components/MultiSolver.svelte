@@ -17,6 +17,8 @@
 		freeTransfers: number;
 		weights: number[];
 		decay: number;
+		/** Player rules, as week indices into gws */
+		playerRules?: { keep: MultiRequest['keep']; avoid: MultiRequest['avoid'] };
 		gws: number[];               // the horizon
 		rules: FplRules;
 		chipsAvailable: ChipWindowAvail[];
@@ -28,7 +30,7 @@
 		/** This device's speed relative to the reference machine (1 = same, 2 = half as fast) */
 		speedFactor?: number;
 	}
-	let { players, squadIds, bank, freeTransfers, weights, decay, gws, rules, chipsAvailable, baseTwxp, name, canRun, blocked, onUsePlan, speedFactor = 1 }: Props = $props();
+	let { players, squadIds, bank, freeTransfers, weights, decay, playerRules, gws, rules, chipsAvailable, baseTwxp, name, canRun, blocked, onUsePlan, speedFactor = 1 }: Props = $props();
 
 	// ─── Settings ──────────────────────────────────────────────────────────
 	let maxPerWeek = $state<number | null>(null);
@@ -145,6 +147,7 @@
 			players: players.map((p) => ({ ...p, proj: [...p.proj] as any })),
 			squadIds, bank, freeTransfers, weights, rules: $state.snapshot(rules) as FplRules,
 			timeLimitSeconds: minutes * 60,
+			...(playerRules ? $state.snapshot(playerRules) : {}),
 			...(maxPerWeek !== null ? { maxTransfersPerWeek: maxPerWeek } : {})
 		};
 		let next = 0;

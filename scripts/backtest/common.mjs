@@ -130,11 +130,11 @@ export function makePool(n, timeLimit) {
 	let live = 0; const waiting = [];
 	mkdirSync('/tmp/wc_jobs', { recursive: true });
 	let seq = 0;
-	const run = (req) => new Promise((resolve, reject) => {
+	const run = (req, opts) => new Promise((resolve, reject) => {
 		const go = () => {
 			live++;
 			const f = `/tmp/wc_jobs/follow_${process.pid}_${seq++}.json`;
-			writeFileSync(f, JSON.stringify({ u: 0, wcOffset: 0, req: { ...req, timeLimitSeconds: timeLimit } }));
+			writeFileSync(f, JSON.stringify({ u: 0, wcOffset: 0, opts, req: { ...req, timeLimitSeconds: timeLimit } }));
 			// HiGHS doesn't always stop at its time limit (one solve ran 2.5 h on a 20-min limit), so enforce it here too.
 			execFile('node', [new URL('./wc_solve_pts.mjs', import.meta.url).pathname, f], { maxBuffer: 64 << 20, timeout: (timeLimit + 120) * 1000, killSignal: 'SIGKILL' }, (err, stdout, stderr) => {
 				live--;
