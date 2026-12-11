@@ -35,6 +35,19 @@
 	// ─── Settings ──────────────────────────────────────────────────────────
 	let maxPerWeek = $state<number | null>(null);
 	let minutes = $state(5);   // 8-week plans with a chip take up to ~4 min to prove
+	// Limits on transfers over a span of gameweeks (a single week when from = to).
+	type Limit = { max: number; from: number; to: number };
+	let limits = $state<Limit[]>([]);
+	let addingLimit = $state(false);
+	let draft = $state<Limit>({ max: 2, from: 0, to: 0 });
+	function startLimit() { draft = { max: 2, from: gws[0], to: gws[0] }; addingLimit = true; }
+	function addLimit() {
+		const from = Math.min(draft.from, draft.to), to = Math.max(draft.from, draft.to);
+		limits = [...limits, { max: draft.max, from, to }];
+		addingLimit = false;
+	}
+	const limitText = (l: Limit) => `At most ${l.max} transfer${l.max === 1 ? '' : 's'} ${l.from === l.to ? `in GW${l.from}` : `across GW${l.from}–${l.to}`}`;
+	let transferLimits = $derived(limits.map((l) => ({ max: l.max, weeks: gws.map((g, t) => (g >= l.from && g <= l.to ? t : -1)).filter((t) => t >= 0) })).filter((l) => l.weeks.length));
 	// One choice per chip window in the horizon: off, solver picks, a week, or a range.
 	type Choice = { mode: 'off' | 'auto' | 'week' | 'range'; week: number; from: number; to: number };
 	let windows = $derived(
@@ -148,7 +161,8 @@
 			squadIds, bank, freeTransfers, weights, rules: $state.snapshot(rules) as FplRules,
 			timeLimitSeconds: minutes * 60,
 			...(playerRules ? $state.snapshot(playerRules) : {}),
-			...(maxPerWeek !== null ? { maxTransfersPerWeek: maxPerWeek } : {})
+			...(maxPerWeek !== null ? { maxTransfersPerWeek: maxPerWeek } : {}),
+			...(transferLimits.length ? { transferLimits: $state.snapshot(transferLimits) } : {})
 		};
 		let next = 0;
 		const update = (id: string, patch: Partial<Job>) => (jobs = jobs.map((j) => (j.id === id ? { ...j, ...patch } : j)));
@@ -242,6 +256,39 @@
 					<option value={10}>10 minutes</option>
 				</select>
 			</label>
+		</div>
+
+		<div class="ms-limits">
+			<div class="ms-limits-head">
+				<span class="ms-label">Transfer limits</span>
+				{#if !addingLimit}<button class="ms-link" onclick={startLimit}>Add</button>{/if}
+			</div>
+			{#each limits as l, i}
+				<div class="ms-limit">
+					<span>{limitText(l)}</span>
+					<button class="ms-x" aria-label="Remove limit" onclick={() => (limits = limits.filter((_, j) => j !== i))}>×</button>
+				</div>
+			{/each}
+			{#if addingLimit}
+				<div class="ms-limit-form">
+					<span>At most</span>
+					<select class="ms-select ms-select--xs" bind:value={draft.max}>
+						{#each [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as n}<option value={n}>{n}</option>{/each}
+					</select>
+					<span>transfers in</span>
+					<select class="ms-select ms-select--xs" bind:value={draft.from}>
+						{#each gws as g}<option value={g}>GW{g}</option>{/each}
+					</select>
+					<span>to</span>
+					<select class="ms-select ms-select--xs" bind:value={draft.to}>
+						{#each gws as g}<option value={g}>GW{g}</option>{/each}
+					</select>
+					<button class="ms-btn ms-btn--sm" onclick={addLimit}>Add</button>
+					<button class="ms-link ms-link--muted" onclick={() => (addingLimit = false)}>Cancel</button>
+				</div>
+			{:else if !limits.length}
+				<p class="ms-limits-empty">For example at most 3 in GW{gws[0]}, or at most 4 across GW{gws[0]}–{gws[1] ?? gws[0]}. Wildcard weeks don't count.</p>
+			{/if}
 		</div>
 
 		{#if windows.length}
@@ -386,6 +433,17 @@
 	.ms-select--sm { width: auto; flex: 1; min-width: 0; }
 	.ms-select--xs { width: auto; padding: 6px; }
 	.ms-chips { display: flex; flex-direction: column; gap: 6px; }
+	.ms-limits { display: flex; flex-direction: column; gap: 6px; }
+	.ms-limits-head { display: flex; align-items: center; justify-content: space-between; }
+	.ms-link { font-size: 12px; font-weight: 600; color: var(--color-accent-light); }
+	.ms-link:hover { color: var(--color-text-0); }
+	.ms-link--muted { font-weight: 400; color: var(--color-text-2); }
+	.ms-limits-empty { font-size: 12px; color: var(--color-text-3); }
+	.ms-limit { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--color-text-0); }
+	.ms-x { color: var(--color-text-3); font-size: 15px; line-height: 1; padding: 0 2px; }
+	.ms-x:hover { color: var(--color-fall); }
+	.ms-limit-form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--color-text-1); }
+	.ms-btn--sm { padding: 5px 12px; font-size: 12px; }
 	.ms-chip-row { display: flex; align-items: center; gap: 8px; }
 	.ms-chip-name { width: 128px; flex-shrink: 0; font-size: 13px; color: var(--color-text-0); display: flex; flex-direction: column; }
 	.ms-chip-win { font-size: 10px; color: var(--color-text-3); }

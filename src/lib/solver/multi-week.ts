@@ -47,6 +47,8 @@ export interface MultiRequest {
 	 */
 	chipWindows?: { name: ChipName; weeks: number[]; mustUse: boolean }[];
 	maxTransfersPerWeek?: number;       // optional cap to keep plans sensible
+	/** At most `max` transfers across these weeks (indices); Wildcard weeks don't count. */
+	transferLimits?: { weeks: number[]; max: number }[];
 	/**
 	 * Player rules (week indices into the horizon):
 	 *  keep:  he can't be sold in these weeks; inFreeHit = he must also be in
@@ -55,6 +57,12 @@ export interface MultiRequest {
 	 *         Free Hit squad in them.
 	 */
 	keep?: { id: number; weeks: number[]; inFreeHit: boolean }[];
+	/**
+	 * Weight for the chips' own extra points (Bench Boost bench, Triple
+	 * Captain's third share), per week. Default: the same as `weights`. Set
+	 * to 1s to compare chip weeks without the decay pushing chips early.
+	 */
+	chipWeights?: number[];
 	avoid?: { id: number; weeks: number[]; inFreeHit: boolean }[];
 	timeLimitSeconds?: number;
 	/** Squad-week sets to rule out (for next-best alternatives): each entry is the full plan's buys. */
@@ -150,14 +158,16 @@ export function buildMultiModel(req: MultiRequest) {
 				binaries.push(K(p, t));
 				row(`${K(p, t)} - ${C(p, t)} <= 0`);
 				row(`${K(p, t)} - tc_${t} <= 0`);
-				if (v !== 0) obj.push(`${num(v)} ${K(p, t)}`);
+				const vk = (p.proj[t] ?? 0) * (req.chipWeights?.[t] ?? w);
+				if (vk !== 0) obj.push(`${num(vk)} ${K(p, t)}`);
 			}
 			if (BB.has(t)) {
 				binaries.push(E(p, t));
 				row(`${E(p, t)} - ${X(p, t)} <= 0`);
 				row(`${E(p, t)} + ${Y(p, t)} <= 1`);
 				row(`${E(p, t)} - bb_${t} <= 0`);
-				if (v !== 0) obj.push(`${num(v)} ${E(p, t)}`);
+				const ve = (p.proj[t] ?? 0) * (req.chipWeights?.[t] ?? w);
+				if (ve !== 0) obj.push(`${num(ve)} ${E(p, t)}`);
 			}
 		}
 
@@ -245,6 +255,14 @@ export function buildMultiModel(req: MultiRequest) {
 		const spec = chips[name];
 		if (!spec || !spec.weeks.length) continue;
 		row(`${spec.weeks.map((t) => `${tag}_${t}`).join(' + ')} ${spec.mustUse ? '=' : '<='} 1`);
+	}
+	// Transfer limits over spans of weeks
+	for (const lim of req.transferLimits ?? []) {
+		const ws = lim.weeks.filter((t) => t >= 0 && t < T);
+		if (!ws.length) continue;
+		const lhs = ws.flatMap((t) => pool.map((p) => B(p, t)));
+		const wcs = ws.filter((t) => WC.has(t)).map((t) => ` - ${squadN} wc_${t}`).join('');
+		row(`${terms(lhs)}${wcs} <= ${lim.max}`);
 	}
 	// Player rules
 	{
@@ -398,9 +416,12 @@ export function rescorePlan(req: MultiRequest, weeks: MultiWeek[]) {
 		const mult = chip === '3xc' ? req.rules.captainMultiplier + 1 : req.rules.captainMultiplier;
 		const d = bestXiDetail(plays, w.t, mult);
 		if (!d) return null;
-		let pts = d.points;
-		if (chip === 'bboost') pts += d.bench.reduce((s, id) => s + (byId.get(id)!.proj[w.t] ?? 0), 0);
-		total += pts * req.weights[w.t] - hits;
+		// The chip's own extra points carry the chip weight (default: the decay).
+		let extra = 0;
+		if (chip === 'bboost') extra = d.bench.reduce((s, id) => s + (byId.get(id)!.proj[w.t] ?? 0), 0);
+		if (chip === '3xc') extra = byId.get(d.captain)!.proj[w.t] ?? 0;
+		const cw = req.chipWeights?.[w.t] ?? req.weights[w.t];
+		total += (d.points - (chip === '3xc' ? extra : 0)) * req.weights[w.t] + extra * cw - hits;
 		states.push({ squad: [...squad], bank, ft, hits, starters: d.starters, captain: d.captain });
 		ft = free ? ft : Math.min(maxFt, Math.max(0, ft - n) + 1);
 	}
@@ -424,10 +445,14 @@ export function delayFreeMoves(req: MultiRequest, res: MultiResult): MultiResult
 		changed = false;
 		for (let t = weeks.length - 2; t >= 0; t--) {
 			if (weeks[t].chip === 'wildcard' || weeks[t].chip === 'freehit' || weeks[t + 1].chip === 'freehit') continue;
+			const trialCount = (u: number) => (weeks[u].chip === 'wildcard' ? 0 : weeks[u].transfers.length);
 			for (const mv of [...weeks[t].transfers]) {
 				if (!Number.isFinite(mv.in)) continue;
 				// The incoming player mustn't be sold again next week.
 				if (weeks[t + 1].transfers.some((x) => x.out === mv.in)) continue;
+				// Nor a transfer limit.
+				if ((req.transferLimits ?? []).some((lim) => lim.weeks.includes(t + 1) && !lim.weeks.includes(t)
+					&& lim.weeks.reduce((n, u) => n + trialCount(u), 0) + 1 > lim.max)) continue;
 				// Nor may the delay break a player rule.
 				if ((req.keep ?? []).some((k) => k.id === mv.out && k.weeks.includes(t + 1))) continue;
 				if ((req.avoid ?? []).some((a) => a.id === mv.in && a.weeks.includes(t + 1))) continue;

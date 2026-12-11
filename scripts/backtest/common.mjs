@@ -87,13 +87,16 @@ export async function realState(S, managerId, u) {
 	const hist = await fpl(`entry/${managerId}/history/`);
 	const transfers = await fpl(`entry/${managerId}/transfers/`);
 	const firstPicks = (await fpl(`entry/${managerId}/event/${entry.started_event}/picks/`)).picks.map((p) => p.element);
-	const picks = await fpl(`entry/${managerId}/event/${u - 1}/picks/`);
+	let picks = await fpl(`entry/${managerId}/event/${u - 1}/picks/`);
+	// After a Free Hit the real squad comes back: plan from the week before it
+	// (as the site's /api/squad does). Using the Free Hit squad was a bug.
+	if (picks.active_chip === 'freehit' && u - 2 >= entry.started_event) picks = await fpl(`entry/${managerId}/event/${u - 2}/picks/`);
 	const squadIds = picks.picks.map((p) => p.element);
 	const chipsBefore = hist.chips.filter((c) => c.event < u);
 	const rp = replayPurchasePrices({
 		startedEvent: entry.started_event, joinedTime: entry.joined_time,
 		firstDeadline: S.deadline.get(1), startedDeadline: S.deadline.get(entry.started_event),
-		firstPicks, currentPicks: squadIds, currentEvent: u - 1,
+		firstPicks, currentPicks: squadIds, currentEvent: picks.entry_history.event,
 		transfers: transfers.filter((t) => t.event <= u - 1), chips: chipsBefore,
 		bankByEvent: new Map(hist.current.filter((h) => h.event <= u - 1).map((h) => [h.event, h.bank])),
 		priceAt: S.priceAt, pricesBetween: S.pricesBetween, sellOnFee: S.rules.sellOnFee
