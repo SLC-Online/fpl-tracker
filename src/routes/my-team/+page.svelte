@@ -18,6 +18,11 @@
 	// --- View mode ---
 	let viewMode: 'pitch' | 'list' = $state('pitch');
 	let rightMode: 'data' | 'solver' = $state('data');
+	// The solver mounts the first time it's opened and then stays mounted
+	// (hidden behind Data), so switching views keeps its results and any
+	// solve still running.
+	let solverOpened = $state(false);
+	$effect(() => { if (rightMode === 'solver') solverOpened = true; });
 
 	// --- Solver preview on the pitch ---
 	let previewKey = $state<string | null>(null);
@@ -345,6 +350,12 @@
 	}
 
 	// --- Transfer planner ---
+	// Replacements are listed in the Data view. Picking a player while the
+	// Solver is showing switches to Data for the pick, then back.
+	let backToSolver = false;
+	function showReplacements() {
+		if (rightMode === 'solver') { backToSolver = true; rightMode = 'data'; }
+	}
 	function startTransferOut(player: SquadPlayer) {
 		if (transferOutPlayer?.element_id === player.element_id) {
 			// Clicking same player deselects
@@ -357,6 +368,7 @@
 		filterTeam = '';
 		filterPos = String(player.element_type);
 		budgetFilterOn = true;  // Default to showing affordable players
+		showReplacements();
 	}
 
 	// --- Player interaction: unified click handler ---
@@ -376,6 +388,7 @@
 			filterTeam = '';
 			filterPos = String(player.element_type);
 			budgetFilterOn = true;
+			showReplacements();
 		} else if (selectedPlayer.element_id === player.element_id) {
 			// Deselect
 			deselectPlayer();
@@ -410,6 +423,7 @@
 		selectedPlayer = null;
 		transferMode = false;
 		transferOutPlayer = null;
+		if (backToSolver) { backToSolver = false; rightMode = 'solver'; }
 	}
 
 
@@ -1340,8 +1354,8 @@
 			<aside class="main-right">
 				<div class="view-toggle-bar">
 					<div class="view-toggle-pills">
-						<button onclick={() => rightMode = 'data'} class="view-pill {rightMode === 'data' ? 'view-pill--active' : ''}">Data</button>
-						<button onclick={() => rightMode = 'solver'} class="view-pill {rightMode === 'solver' ? 'view-pill--active' : ''}">Solver</button>
+						<button onclick={() => { backToSolver = false; rightMode = 'data'; }} class="view-pill {rightMode === 'data' ? 'view-pill--active' : ''}">Data</button>
+						<button onclick={() => { backToSolver = false; rightMode = 'solver'; }} class="view-pill {rightMode === 'solver' ? 'view-pill--active' : ''}">Solver</button>
 					</div>
 				</div>
 				<div class="panel-sticky" class:hidden={rightMode !== 'data'}>
@@ -1532,8 +1546,8 @@
 						</table>
 					</div>
 				</div>
-				{#if rightMode === 'solver'}
-					<div class="solver-pane">
+				{#if solverOpened}
+					<div class="solver-pane" class:hidden={rightMode !== 'solver'}>
 						<SolverPanel
 							squad={baseSquad}
 							{sellingOptions}
