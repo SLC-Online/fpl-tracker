@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { supabaseAdmin } from '$lib/supabase-server';
 import { getLivePrices } from '$lib/server/fpl-api';
+import { snapshotBeforeDeadline } from '$lib/server/as-of';
 import type { RequestHandler } from './$types';
 
 /**
@@ -13,8 +14,12 @@ export const GET: RequestHandler = async ({ url }) => {
 	const maxPrice = parseInt(url.searchParams.get('max_price') || '0');
 	const excludeIds = (url.searchParams.get('exclude') || '').split(',').filter(Boolean).map(Number);
 
+	// ?asOf=N: prices and projections as at gameweek N's deadline (saved-plan windows).
+	const asOf = parseInt(url.searchParams.get('asOf') || '') || null;
+	const asOfSnap = asOf ? await snapshotBeforeDeadline(asOf) : null;
+
 	// Get latest snapshot
-	const { data: latestSnap } = await supabaseAdmin
+	const { data: latestSnap } = asOfSnap ? { data: { snapshot_id: asOfSnap.id } } : await supabaseAdmin
 		.from('snapshots')
 		.select('snapshot_id')
 		.order('snapshot_id', { ascending: false })
@@ -66,7 +71,7 @@ export const GET: RequestHandler = async ({ url }) => {
 		.eq('is_next', true)
 		.limit(1)
 		.single();
-	const nextGw = nextEvent?.event_id || 2;
+	const nextGw = asOf ?? (nextEvent?.event_id || 2);
 
 	// Get latest upload from final projections
 	const { data: latestUpload } = await supabaseAdmin
@@ -75,7 +80,7 @@ export const GET: RequestHandler = async ({ url }) => {
 		.order('uploaded_for_gw', { ascending: false })
 		.limit(1)
 		.single();
-	const latestUploadGw = latestUpload?.uploaded_for_gw || 1;
+	const latestUploadGw = asOf ?? (latestUpload?.uploaded_for_gw || 1);
 
 	// Fetch final projections (definitive numbers) in batches
 	const projMap = new Map<number, { gw: number; pts: number }[]>();
@@ -119,7 +124,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	}
 
 	// Prices: FPL's live figures, since snapshots can be hours old after price changes.
-	const live = await getLivePrices();
+	const live = asOf ? null : await getLivePrices();
 
 	const result = players
 		.filter((p: any) => !excludeIds.includes(p.element_id))

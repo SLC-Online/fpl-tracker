@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { teamBadgeUrl, POSITIONS } from '$lib/types';
 	import { gwCellColor } from '$lib/gw-colors';
 	import { playerVFM, formatVFM } from '$lib/vfm';
@@ -22,6 +23,15 @@
 	// (hidden behind Data), so switching views keeps its results and any
 	// solve still running.
 	let solverOpened = $state(false);
+	// ?id=<manager>&plans=<file>: open that team with saved plans in Across weeks.
+	const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+	const preloadPlans = urlParams?.get('plans') ?? '';
+	// &asOf=15: the squad, prices and projections as at that gameweek's deadline.
+	const asOfQuery = urlParams?.get('asOf') ? `&asOf=${parseInt(urlParams.get('asOf')!)}` : '';
+	onMount(() => {
+		const id = urlParams?.get('id');
+		if (id && !managerId) { if (preloadPlans) { rightMode = 'solver'; decay = 1; } loadSquad(+id); }
+	});
 	$effect(() => { if (rightMode === 'solver') solverOpened = true; });
 
 	// --- Solver preview on the pitch ---
@@ -113,7 +123,7 @@
 		loading = true;
 		errorMsg = '';
 		try {
-			const resp = await fetch(`/api/squad?id=${managerId.trim()}`);
+			const resp = await fetch(`/api/squad?id=${managerId.trim()}${asOfQuery}`);
 			if (!resp.ok) {
 				errorMsg = await resp.text();
 				return;
@@ -433,7 +443,7 @@
 		if (allPlayersFetching || allPlayersLoaded) return;
 		allPlayersFetching = true;
 		try {
-			const resp = await fetch('/api/players?q=');
+			const resp = await fetch(`/api/players?q=${asOfQuery}`);
 			if (resp.ok) {
 				allPlayers = await resp.json();
 				allPlayersLoaded = true;
@@ -1560,6 +1570,7 @@
 							bind:weeks={horizonWeeks}
 							bind:decay
 							rulesKey={managerId}
+							preloadPlans={preloadPlans}
 							chipsAvailable={chipWindows}
 							onUseMultiPlan={useMultiPlan}
 							onPreview={onSolverPreview}

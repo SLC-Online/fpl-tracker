@@ -4,6 +4,7 @@ import { supabaseAdmin } from '$lib/supabase-server';
 import { getPriceHistory } from '$lib/server/price-history';
 import { replayPurchasePrices } from '$lib/purchase-prices';
 import { freeTransfersAfter } from '$lib/free-transfers';
+import { snapshotBeforeDeadline, pricesInSnapshot } from '$lib/server/as-of';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ url }) => {
@@ -11,6 +12,13 @@ export const GET: RequestHandler = async ({ url }) => {
 	if (isNaN(managerId)) {
 		throw error(400, 'Manager ID required');
 	}
+
+	// ?asOf=N: the position going into gameweek N, with prices and projections
+	// as at its deadline (for looking at saved plans afterwards).
+	const asOf = parseInt(url.searchParams.get('asOf') || '') || null;
+	const asOfSnap = asOf ? await snapshotBeforeDeadline(asOf) : null;
+	const asOfPrices = asOfSnap ? await pricesInSnapshot(asOfSnap.id) : null;
+	if (asOf && !asOfSnap) throw error(404, `No prices recorded before the GW${asOf} deadline`);
 
 	try {
 		// 1. Get manager info
@@ -24,7 +32,7 @@ export const GET: RequestHandler = async ({ url }) => {
 			.limit(1)
 			.single();
 
-		const currentGw = currentEvent?.event_id || 1;
+		const currentGw = asOf ? asOf - 1 : (currentEvent?.event_id || 1);
 
 		// 3. Get their picks for the current/latest GW
 		let picks;
@@ -86,7 +94,11 @@ export const GET: RequestHandler = async ({ url }) => {
 		const live = await getLivePrices();
 		for (const id of elementIds) {
 			const lp = live?.get(id);
-			if (lp) priceMap.set(id, { now_cost: lp.now_cost, cost_change_start: lp.cost_change_start });
+			if (asOfPrices) {
+				// As at the deadline: that snapshot's price, with the season-start price from FPL.
+				const now = asOfPrices.get(id);
+				if (now !== undefined) priceMap.set(id, { now_cost: now, cost_change_start: lp ? now - (lp.now_cost - lp.cost_change_start) : 0 });
+			} else if (lp) priceMap.set(id, { now_cost: lp.now_cost, cost_change_start: lp.cost_change_start });
 		}
 
 		// 7. Purchase prices: replay the season (first squad, then every
@@ -101,7 +113,7 @@ export const GET: RequestHandler = async ({ url }) => {
 			if (!live) throw new Error('FPL live prices unavailable');
 			const startPrice = new Map<number, number>();
 			const currentPrices = new Map<number, number>();
-			for (const [id, lp] of live) { startPrice.set(id, lp.now_cost - lp.cost_change_start); currentPrices.set(id, lp.now_cost); }
+			for (const [id, lp] of live) { startPrice.set(id, lp.now_cost - lp.cost_change_start); currentPrices.set(id, asOfPrices?.get(id) ?? lp.now_cost); }
 			const { data: events } = await supabaseAdmin.from('events').select('event_id, deadline_time').order('event_id');
 			const deadline = new Map((events ?? []).map((e: any) => [e.event_id, e.deadline_time as string]));
 			const startedEvent: number = (entry as any).started_event ?? 1;
@@ -115,8 +127,8 @@ export const GET: RequestHandler = async ({ url }) => {
 				firstPicks: firstPicks.picks.map((p) => p.element),
 				currentPicks: picks.picks.map((p) => p.element),
 				currentEvent: picks.entry_history.event,
-				transfers,
-				chips,
+				transfers: asOf ? transfers.filter((t: any) => t.event <= asOf - 1) : transfers,
+				chips: asOf ? chips.filter((c: any) => c.event < asOf) : chips,
 				bankByEvent: new Map(historyCurrent.map((h) => [h.event, h.bank])),
 				priceAt: history.priceAt,
 				pricesBetween: history.pricesBetween,
@@ -138,7 +150,7 @@ export const GET: RequestHandler = async ({ url }) => {
 			.limit(1)
 			.single();
 
-		const nextGw = nextEvent?.event_id || 2;
+		const nextGw = asOf ?? (nextEvent?.event_id || 2);
 
 		// Get the latest uploaded_for_gw from final projections
 		const { data: latestUpload } = await supabaseAdmin
@@ -148,7 +160,7 @@ export const GET: RequestHandler = async ({ url }) => {
 			.limit(1)
 			.single();
 
-		const latestUploadGw = latestUpload?.uploaded_for_gw || 1;
+		const latestUploadGw = asOf ?? (latestUpload?.uploaded_for_gw || 1);
 
 		const { data: projections } = await supabaseAdmin
 			.from('final_projections')
@@ -241,7 +253,7 @@ export const GET: RequestHandler = async ({ url }) => {
 			const windows = (await getChipWindows()) ?? [];
 			chipsAvailable = windows
 				.filter((w) => w.stop_event >= nextGw)
-				.filter((w) => !chips.some((c: any) => c.name === w.name && c.event >= w.start_event && c.event <= w.stop_event))
+				.filter((w) => !chips.filter((c: any) => !asOf || c.event < asOf).some((c: any) => c.name === w.name && c.event >= w.start_event && c.event <= w.stop_event))
 				.map((w) => ({ name: w.name, start: Math.max(w.start_event, nextGw), stop: w.stop_event }));
 		} catch {
 			chipsAvailable = [];

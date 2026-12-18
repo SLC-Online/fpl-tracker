@@ -133,7 +133,9 @@ export function makePool(n, timeLimit) {
 	let live = 0; const waiting = [];
 	mkdirSync('/tmp/wc_jobs', { recursive: true });
 	let seq = 0;
-	const run = (req, opts) => new Promise((resolve, reject) => {
+	// HiGHS (wasm) occasionally aborts on a solve; it succeeds on a retry.
+	const run = (req, opts, tries = 3) => once(req, opts).catch((e) => (tries > 1 && !/timed out|SIGKILL/.test(e.message) ? run(req, opts, tries - 1) : Promise.reject(e)));
+	const once = (req, opts) => new Promise((resolve, reject) => {
 		const go = () => {
 			live++;
 			const f = `/tmp/wc_jobs/follow_${process.pid}_${seq++}.json`;

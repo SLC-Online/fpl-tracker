@@ -43,11 +43,13 @@
 		decay?: number;
 		/** Whose player rules to load and save (the manager id) */
 		rulesKey?: string;
+		/** Saved plans to show in Across weeks (static/plans/<name>.json) */
+		preloadPlans?: string;
 	}
 
-	let { squad, sellingOptions, bank, freeTransfers, allPlayers, allPlayersLoaded, previewKey, onPreview, onUsePlan, onShowPitch, week = $bindable(0), chipsAvailable = [], onUseMultiPlan, weeks = $bindable(8), decay = $bindable(0.85), rulesKey = '' }: Props = $props();
+	let { squad, sellingOptions, bank, freeTransfers, allPlayers, allPlayersLoaded, previewKey, onPreview, onUsePlan, onShowPitch, week = $bindable(0), chipsAvailable = [], onUseMultiPlan, weeks = $bindable(8), decay = $bindable(0.85), rulesKey = '', preloadPlans = '' }: Props = $props();
 
-	let mode = $state<'now' | 'weeks'>('now');
+	let mode = $state<'now' | 'weeks'>(preloadPlans ? 'weeks' : 'now');
 
 	// ─── Player rules ──────────────────────────────────────────────────────
 	let playerRules = $state<PlayerRule[]>([]);
@@ -544,6 +546,7 @@
 				{weights}
 				{decay}
 				playerRules={multiPlayerRules}
+				preload={preloadPlans}
 				gws={horizon}
 				{rules}
 				{chipsAvailable}

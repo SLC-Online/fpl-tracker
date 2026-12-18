@@ -17,6 +17,6 @@ process.stdout.write(JSON.stringify({
 		let p = w.starters.reduce((s, id) => s + pts(id, w.t), 0) + pts(w.captain, w.t) * (req.rules.captainMultiplier - 1);
 		if (w.chip === '3xc') p += pts(w.captain, w.t);
 		if (w.chip === 'bboost') p += w.squad.filter((id) => !w.starters.includes(id)).reduce((s, id) => s + pts(id, w.t), 0);
-		return { t: w.t, chip: w.chip, squad: w.squad, transfers: w.transfers, ft: w.freeTransfers, hits: w.hits, bank: w.bank, points: p };
+		return { t: w.t, chip: w.chip, squad: w.squad, starters: w.starters, captain: w.captain, transfers: w.transfers, ft: w.freeTransfers, hits: w.hits, bank: w.bank, points: p };
 	})
 }));

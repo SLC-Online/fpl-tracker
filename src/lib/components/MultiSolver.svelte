@@ -29,8 +29,10 @@
 		onUsePlan: (plan: MultiPlan) => void;
 		/** This device's speed relative to the reference machine (1 = same, 2 = half as fast) */
 		speedFactor?: number;
+		/** Show saved plans from static/plans/<name>.json instead of solving */
+		preload?: string;
 	}
-	let { players, squadIds, bank, freeTransfers, weights, decay, playerRules, gws, rules, chipsAvailable, baseTwxp, name, canRun, blocked, onUsePlan, speedFactor = 1 }: Props = $props();
+	let { players, squadIds, bank, freeTransfers, weights, decay, playerRules, gws, rules, chipsAvailable, baseTwxp, name, canRun, blocked, onUsePlan, speedFactor = 1, preload = '' }: Props = $props();
 
 	// ─── Settings ──────────────────────────────────────────────────────────
 	let maxPerWeek = $state<number | null>(null);
@@ -146,6 +148,35 @@
 	}
 	onDestroy(stopAll);
 
+	// Saved plans (scripts/chips/export_plans.mjs): shown in their groups and
+	// order, with the figures they were scored with.
+	type Imported = { group: string; net: number; raw: number };
+	let imported = $state<Map<string, Imported> | null>(null);
+	let importNote = $state('');
+	$effect(() => {
+		if (!preload || imported) return;
+		(async () => {
+			try {
+				const r = await fetch(`/plans/${preload}.json`);
+				if (!r.ok) throw new Error(String(r.status));
+				const d = await r.json();
+				const map = new Map<string, Imported>();
+				const list: Job[] = [];
+				d.groups.forEach((g: any, gi: number) => g.plans.forEach((p: any, pi: number) => {
+					const id = `p${gi}_${pi}`;
+					const schedule = Object.fromEntries(Object.entries(p.schedule).map(([t, c]) => [+t, c])) as Record<number, ChipName>;
+					map.set(id, { group: g.title, net: p.net, raw: p.raw });
+					list.push({ id, schedule, label: p.label, state: 'done', best: p.result.objective, bound: p.result.objective, seconds: 0, result: p.result });
+				}));
+				jobs = list;
+				imported = map;
+				importNote = `Solved ${new Date(d.made).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} at decay ${d.decay}${d.keep?.length ? `, never selling ${d.keep.join(', ')}` : ''}. Squad, prices and projections as at the GW${d.gws[0]} deadline. Wildcards are adjusted for timing; the smaller figure is the solver's own.`;
+			} catch (e) {
+				importNote = `Couldn't load the saved plans (${preload}).`;
+			}
+		})();
+	});
+
 	async function run() {
 		if (!canRun || schedules.length === 0 || schedules.length > MAX_SCHEDULES) return;
 		stopAll();
@@ -228,7 +259,7 @@
 	let laterWildcards = $derived(jobs.some((j) => Object.entries(j.schedule).some(([t, n]) => n === 'wildcard' && +t > 0)));
 	let unadjusted = $derived(laterWildcards && jobs.some((j) => Object.entries(j.schedule).some(([t, n]) => n === 'wildcard' && +t > 0) && j.best !== null && !timing.has(j.id)));
 
-	let sorted = $derived([...jobs].sort((a, b) => (score(b) ?? -Infinity) - (score(a) ?? -Infinity)));
+	let sorted = $derived(imported ? jobs : [...jobs].sort((a, b) => (score(b) ?? -Infinity) - (score(a) ?? -Infinity)));
 	let doneCount = $derived(jobs.filter((j) => j.state === 'done').length);
 	const net = (v: number | null) => (v === null ? null : v - baseTwxp);
 	const fmtNet = (v: number | null) => (v === null ? '—' : `${v > 0.0049 ? '+' : v < -0.0049 ? '−' : ''}${formatPts(Math.abs(v))}`);
@@ -345,9 +376,14 @@
 		</div>
 	</div>
 
+	{#if importNote}<p class="ms-import-note">{importNote}</p>{/if}
 	{#if jobs.length}
 		<div class="ms-results">
-			{#each sorted as j (j.id)}
+			{#each sorted as j, i (j.id)}
+				{@const imp = imported?.get(j.id)}
+				{#if imp && (i === 0 || imported?.get(sorted[i - 1].id)?.group !== imp.group)}
+					<h4 class="ms-group">{imp.group}</h4>
+				{/if}
 				{@const open = expanded === j.id}
 				{@const proven = j.state === 'done' && j.result?.status === 'Optimal'}
 				{@const tm = timing.get(j.id)}
@@ -361,7 +397,11 @@
 							{:else if proven}Proven best
 							{:else}Best found · at most {fmtNet(net(j.bound))}{/if}
 						</span>
-						{#if tm}
+						{#if imp}
+							<span class="ms-row-net ms-row-net--adj" class:pos={imp.net > 0.0049}>
+								{fmtNet(imp.net)}{#if Math.abs(imp.net - imp.raw) > 0.005}<span class="ms-row-raw">{fmtNet(imp.raw)}</span>{/if}
+							</span>
+						{:else if tm}
 							<span class="ms-row-net ms-row-net--adj" class:pos={tm.net > 0.0049} title="Played in GW{tm.week}, this wildcard has fewer of the {gws.length} weeks to pay back. Its gain over the same plan without it is scaled up ×{(1 / tm.factor).toFixed(2)} to compare fairly with a wildcard now. Unadjusted: {fmtNet(tm.raw)}.{tm.firm ? '' : ' The plan without it isn\'t proven best yet, so this is less certain.'}">
 								{fmtNet(tm.net)}<span class="ms-row-raw">{fmtNet(tm.raw)}</span>
 							</span>
@@ -372,7 +412,7 @@
 					{#if open && j.result}
 						<div class="ms-plan">
 							<table class="ms-table">
-								<thead><tr><th>GW</th><th>Transfers</th><th class="r" title="Free transfers available going into the week">FTs available</th><th class="r">Hit</th></tr></thead>
+								<thead><tr><th>GW</th><th>Transfers</th><th>Captain</th><th class="r" title="Free transfers available going into the week">FTs available</th><th class="r">Hit</th></tr></thead>
 								<tbody>
 									{#each j.result.weeks as w}
 										<tr>
@@ -386,6 +426,7 @@
 													{/each}
 												{/if}
 											</td>
+											<td>{name(w.captain)}{#if w.chip === '3xc'}<span class="ms-chip-tag">×3</span>{/if}</td>
 											<td class="r ms-mono">{w.freeTransfers}</td>
 											<td class="r ms-mono">{w.hits ? `−${w.hits}` : ''}</td>
 										</tr>
@@ -411,7 +452,8 @@
 				{#if timing.size}
 					A later wildcard has fewer weeks in the window to pay back, so its figure is adjusted to compare fairly with one played now, and the plans are ranked on it. The solver's own figure is underneath.
 				{/if}
-				{#if laterWildcards && !timingOn}
+				{#if imported}
+				{:else if laterWildcards && !timingOn}
 					Wildcard timing is only adjusted for 8-week plans, so later wildcards here look worse than they are.
 				{:else if unadjusted}
 					To adjust a wildcard for timing, include the same plan without it (set the Wildcard to “Solver picks the week”).
@@ -433,6 +475,9 @@
 	.ms-select--sm { width: auto; flex: 1; min-width: 0; }
 	.ms-select--xs { width: auto; padding: 6px; }
 	.ms-chips { display: flex; flex-direction: column; gap: 6px; }
+	.ms-import-note { font-size: 12px; color: var(--color-text-2); line-height: 1.45; }
+	.ms-group { font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-text-2); margin: 10px 2px 2px; }
+	.ms-group:first-child { margin-top: 0; }
 	.ms-limits { display: flex; flex-direction: column; gap: 6px; }
 	.ms-limits-head { display: flex; align-items: center; justify-content: space-between; }
 	.ms-link { font-size: 12px; font-weight: 600; color: var(--color-accent-light); }

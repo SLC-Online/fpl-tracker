@@ -1,0 +1,4 @@
+{ "manager": 403851, "keep": ["Haaland"], "groups": [
+  { "title": "Your limits: at most 3 in GW15, 4 across GW15–16", "limits": [{ "weeks": [0], "max": 3 }, { "weeks": [0, 1], "max": 4 }],
+    "plans": ["BB15 WC18", "BB15 WC19", "BB15 WC17", "BB16 WC18", "BB19 WC18", "BB15 WC16"] },
+  { "title": "No transfer limits", "plans": ["BB15 WC16", "WC15 BB16", "BB15 WC17", "BB15 WC18", "BB15 WC19"] } ] }
