@@ -75,7 +75,7 @@
 	export function ruleFor(id: number) {
 		const at = playerRules.findIndex((r) => r.id === id);
 		if (at >= 0) { editing = at; draft = { ...playerRules[at] }; }
-		else { editing = null; const verb: RuleVerb = owns(id) ? 'keep' : 'avoid'; draft = { id, verb, from: null, to: null, freeHit: defaultFreeHit(verb) }; }
+		else { editing = null; const verb: RuleVerb = owns(id) ? 'sell' : 'buy'; const g = horizon[0] ?? null; draft = { id, verb, from: g, to: g, freeHit: defaultFreeHit(verb) }; }
 		picking = false;
 		ruleQuery = '';
 	}
@@ -493,7 +493,7 @@
 				{/each}
 			</ul>
 		{:else if !draft && !picking}
-			<p class="sp-rules-empty">Choose players to keep, sell, buy or avoid. You can also tap a player on the pitch.</p>
+			<p class="sp-rules-empty">Include a player, leave one out, or stop the solver selling or buying someone. You can also tap a player on the pitch.</p>
 		{/if}
 
 		{#if picking}
@@ -524,14 +524,13 @@
 					{/each}
 				</div>
 				<div class="sp-rules-row">
-					<span>From</span>
-					<select class="sp-select" value={d.from ?? ''} onchange={(e) => (draft = { ...d, from: (e.currentTarget as HTMLSelectElement).value === '' ? null : +(e.currentTarget as HTMLSelectElement).value })}>
-						<option value="">now</option>
-						{#each horizon.slice(1) as g}<option value={g}>GW{g}</option>{/each}
+					<span>In</span>
+					<select class="sp-select" value={d.from ?? horizon[0]} onchange={(e) => { const f = +(e.currentTarget as HTMLSelectElement).value; draft = { ...d, from: f, to: d.to !== null && d.to < f ? f : d.to }; }}>
+						{#each horizon as g}<option value={g}>GW{g}</option>{/each}
 					</select>
 					<span>to</span>
 					<select class="sp-select" value={d.to ?? ''} onchange={(e) => (draft = { ...d, to: (e.currentTarget as HTMLSelectElement).value === '' ? null : +(e.currentTarget as HTMLSelectElement).value })}>
-						{#each horizon as g}<option value={g}>GW{g}</option>{/each}
+						{#each horizon.filter((g) => g >= (d.from ?? horizon[0])) as g}<option value={g}>GW{g}</option>{/each}
 						<option value="">the end</option>
 					</select>
 				</div>
