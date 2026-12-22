@@ -850,8 +850,12 @@
 		clearPreview();
 	}
 
-	function useSolverPlan(transfers: { out: number; in: number }[]) {
+	function useSolverPlan(transfers: { out: number; in: number }[], chip?: ChipName) {
 		const gw = planGws[0];
+		// A solver wildcard plays the Wildcard that week (its transfers are then free); any other plan drops one set there.
+		const chips = { ...planChips };
+		if (chip) chips[gw] = chip; else if (chips[gw] === 'wildcard') delete chips[gw];
+		planChips = chips;
 		const pairs = transfers.map((t) => ({ gw, out: asSquadPlayer(t.out)!, in: asSquadPlayer(t.in)! })).filter((t) => t.out && t.in);
 		currentTransfers = pairs;
 		lineups = {};

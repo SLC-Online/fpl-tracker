@@ -31,7 +31,7 @@
 		allPlayersLoaded: boolean;
 		previewKey: string | null;
 		onPreview: (key: string | null, preview: SolverPreview | null) => void;
-		onUsePlan: (transfers: { out: number; in: number }[]) => void;
+		onUsePlan: (transfers: { out: number; in: number }[], chip?: 'wildcard') => void;
 		/** Small screens: the pitch is above the panel, so offer a jump to it. */
 		onShowPitch?: () => void;
 		/** Gameweek index shown, shared with the pitch */
@@ -313,7 +313,7 @@
 	let nothingFound = $derived(!running && totalMs !== null && sections.every((s) => s.plans.length === 0) && !wildcardPlans?.length);
 </script>
 
-{#snippet lineup(ids: number[], key: string, transfers: { out: number; in: number }[], label: string, canUse: boolean)}
+{#snippet lineup(ids: number[], key: string, transfers: { out: number; in: number }[], label: string, canUse: boolean, isWildcard = false)}
 	{@const d = detailFor(ids, weekIdx)}
 	{@const incoming = new Set(transfers.map((t) => t.in))}
 	{#if d}
@@ -360,8 +360,8 @@
 			{/if}
 			{#if canUse}
 				<div class="sp-actions">
-					<button class="sp-use" onclick={() => onUsePlan(transfers)}>Use these transfers</button>
-					<span class="sp-actions-note">Adds them to Planned Transfers so you can adjust and save as an option.</span>
+					<button class="sp-use" onclick={() => onUsePlan(transfers, isWildcard ? 'wildcard' : undefined)}>{isWildcard ? 'Use this wildcard' : 'Use these transfers'}</button>
+					<span class="sp-actions-note">{isWildcard ? `Plays the Wildcard in GW${horizon[0]} with this squad, so you can adjust it and save it as an option.` : 'Adds them to Planned Transfers so you can adjust and save as an option.'}</span>
 				</div>
 			{/if}
 		</div>
@@ -413,7 +413,7 @@
 					{alts.slice(0, 8).map(name).join(', ')}{alts.length > 8 ? ` and ${alts.length - 8} more` : ''}.
 				</p>
 			{/if}
-			{@render lineup(plan.squadIds, key, plan.transfers, label, plan.transfers.length > 0 && tag !== 'wc')}
+			{@render lineup(plan.squadIds, key, plan.transfers, label, plan.transfers.length > 0, tag === 'wc')}
 		{/if}
 	</div>
 {/snippet}
