@@ -18,7 +18,7 @@
 		weights: number[];
 		decay: number;
 		/** Player rules, as week indices into gws */
-		playerRules?: { keep: MultiRequest['keep']; avoid: MultiRequest['avoid'] };
+		playerRules?: MultiRequest['playerRules'];
 		gws: number[];               // the horizon
 		rules: FplRules;
 		chipsAvailable: ChipWindowAvail[];
@@ -40,6 +40,9 @@
 	// Limits on transfers over a span of gameweeks (a single week when from = to).
 	type Limit = { max: number; from: number; to: number };
 	let limits = $state<Limit[]>([]);
+	// Also solve each plan without the player rules, to show what they cost.
+	let compareRules = $state(false);
+	let comparing = $derived(compareRules && !!playerRules?.length);
 	let addingLimit = $state(false);
 	let draft = $state<Limit>({ max: 2, from: 0, to: 0 });
 	function startLimit() { draft = { max: 2, from: gws[0], to: gws[0] }; addingLimit = true; }
@@ -126,6 +129,8 @@
 	// ─── Running ───────────────────────────────────────────────────────────
 	type Job = {
 		id: string; schedule: Record<number, ChipName>; label: string;
+		/** Solved without the player rules (the comparison for "what the rules cost") */
+		free?: boolean;
 		state: 'queued' | 'running' | 'done' | 'error';
 		best: number | null; bound: number | null; seconds: number;
 		result?: MultiResult; error?: string;
@@ -170,7 +175,7 @@
 				}));
 				jobs = list;
 				imported = map;
-				importNote = `Solved ${new Date(d.made).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} at decay ${d.decay}${d.keep?.length ? `, never selling ${d.keep.join(', ')}` : ''}. Squad, prices and projections as at the GW${d.gws[0]} deadline. Wildcards are adjusted for timing; the smaller figure is the solver's own.`;
+				importNote = `Solved ${new Date(d.made).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} at decay ${d.decay}${d.keep?.length ? `, never selling ${d.keep.join(', ')}` : ''}. ${typeof window !== 'undefined' && /asOf=/.test(window.location.search) ? `Squad, prices and projections as at the GW${d.gws[0]} deadline. ` : ''}Wildcards are adjusted for timing; the smaller figure is the solver's own.`;
 			} catch (e) {
 				importNote = `Couldn't load the saved plans (${preload}).`;
 			}
@@ -181,7 +186,10 @@
 		if (!canRun || schedules.length === 0 || schedules.length > MAX_SCHEDULES) return;
 		stopAll();
 		expanded = null;
-		jobs = schedules.map((s, i) => ({ id: `j${i}`, schedule: s, label: label(s), state: 'queued', best: null, bound: null, seconds: 0 }));
+		jobs = [
+			...schedules.map((s, i): Job => ({ id: `j${i}`, schedule: s, label: label(s), state: 'queued', best: null, bound: null, seconds: 0 })),
+			...(comparing ? schedules.map((s, i): Job => ({ id: `f${i}`, schedule: s, label: label(s), free: true, state: 'queued', best: null, bound: null, seconds: 0 })) : [])
+		];
 		running = true;
 		startedAt = performance.now();
 		elapsed = 0;
@@ -191,7 +199,7 @@
 			players: players.map((p) => ({ ...p, proj: [...p.proj] as any })),
 			squadIds, bank, freeTransfers, weights, rules: $state.snapshot(rules) as FplRules,
 			timeLimitSeconds: minutes * 60,
-			...(playerRules ? $state.snapshot(playerRules) : {}),
+			...(playerRules?.length ? { playerRules: $state.snapshot(playerRules) } : {}),
 			...(maxPerWeek !== null ? { maxTransfersPerWeek: maxPerWeek } : {}),
 			...(transferLimits.length ? { transferLimits: $state.snapshot(transferLimits) } : {})
 		};
@@ -208,7 +216,8 @@
 			update(job.id, { state: 'running' });
 			(w as any).__job = job.id;
 			// Reactive state is a proxy, which can't be copied into a worker: send a plain copy.
-			w.postMessage({ type: 'solve', id: job.id, req: { ...base, schedule: $state.snapshot(job.schedule) } } satisfies MultiIn);
+			const { playerRules: _r, ...noRules } = base;
+			w.postMessage({ type: 'solve', id: job.id, req: { ...(job.free ? noRules : base), schedule: $state.snapshot(job.schedule) } } satisfies MultiIn);
 		};
 		for (let i = 0; i < poolSize; i++) {
 			const w = new MultiWorker();
@@ -240,7 +249,7 @@
 	let timing = $derived.by(() => {
 		const out = new Map<string, Timing>();
 		if (!timingOn) return out;
-		const byKey = new Map(jobs.map((j) => [keyOfSchedule(j.schedule), j]));
+		const byKey = new Map(jobs.map((j) => [(j.free ? 'f' : '') + keyOfSchedule(j.schedule), j]));
 		for (const j of jobs) {
 			const wc = Object.entries(j.schedule).filter(([, n]) => n === 'wildcard');
 			if (wc.length !== 1 || j.best === null) continue;
@@ -248,7 +257,7 @@
 			if (t === 0) continue;
 			const without = { ...j.schedule };
 			delete without[t];
-			const b = byKey.get(keyOfSchedule(without));
+			const b = byKey.get((j.free ? 'f' : '') + keyOfSchedule(without));
 			if (!b || b.best === null) continue;
 			const factor = wildcardFactor(t, decay);
 			out.set(j.id, { net: b.best - baseTwxp + (j.best - b.best) / factor, raw: j.best - baseTwxp, week: gws[t], factor, firm: b.state === 'done' && b.result?.status === 'Optimal' });
@@ -259,7 +268,21 @@
 	let laterWildcards = $derived(jobs.some((j) => Object.entries(j.schedule).some(([t, n]) => n === 'wildcard' && +t > 0)));
 	let unadjusted = $derived(laterWildcards && jobs.some((j) => Object.entries(j.schedule).some(([t, n]) => n === 'wildcard' && +t > 0) && j.best !== null && !timing.has(j.id)));
 
-	let sorted = $derived(imported ? jobs : [...jobs].sort((a, b) => (score(b) ?? -Infinity) - (score(a) ?? -Infinity)));
+	let shown = $derived(jobs.filter((j) => !j.free));
+	let sorted = $derived(imported ? shown : [...shown].sort((a, b) => (score(b) ?? -Infinity) - (score(a) ?? -Infinity)));
+	// The same plan solved without the rules, for "what the rules cost".
+	let twin = $derived(new Map(jobs.filter((j) => j.free).map((j) => [j.id.slice(1), j])));
+	const ruleCost = (j: Job) => {
+		const f = twin.get(j.id.slice(1));
+		const a = score(j), b = f ? score(f) : null;
+		return a === null || b === null || f?.state !== 'done' || j.state !== 'done' ? null : b - a;
+	};
+	let bestFree = $derived.by(() => {
+		const done = jobs.filter((j) => j.free && j.state === 'done');
+		if (!done.length) return null;
+		const b = done.reduce((x, y) => ((score(y) ?? -Infinity) > (score(x) ?? -Infinity) ? y : x));
+		return { label: b.label, net: score(b)! };
+	});
 	let doneCount = $derived(jobs.filter((j) => j.state === 'done').length);
 	const net = (v: number | null) => (v === null ? null : v - baseTwxp);
 	const fmtNet = (v: number | null) => (v === null ? '—' : `${v > 0.0049 ? '+' : v < -0.0049 ? '−' : ''}${formatPts(Math.abs(v))}`);
@@ -288,6 +311,13 @@
 				</select>
 			</label>
 		</div>
+
+		{#if playerRules?.length}
+			<label class="ms-check">
+				<input type="checkbox" bind:checked={compareRules} />
+				<span>Show what the player rules cost <span class="ms-muted">· solves each plan with and without them</span></span>
+			</label>
+		{/if}
 
 		<div class="ms-limits">
 			<div class="ms-limits-head">
@@ -365,7 +395,7 @@
 				{:else if schedules.length > MAX_SCHEDULES}
 					<span class="ms-warn">{schedules.length} chip combinations: narrow the chip choices to {MAX_SCHEDULES} or fewer.</span>
 				{:else}
-					<span>{schedules.length} plan{schedules.length === 1 ? '' : 's'} to solve, {poolSize} at a time · about {fmtDuration(estimateSeconds)}</span>
+					<span>{schedules.length * (comparing ? 2 : 1)} plan{schedules.length * (comparing ? 2 : 1) === 1 ? '' : 's'} to solve, {poolSize} at a time · about {fmtDuration(estimateSeconds * (comparing ? 2 : 1))}</span>
 				{/if}
 			</div>
 			{#if running}
@@ -377,6 +407,9 @@
 	</div>
 
 	{#if importNote}<p class="ms-import-note">{importNote}</p>{/if}
+	{#if bestFree && sorted[0] && score(sorted[0]) !== null}
+		<p class="ms-import-note">Best plan without your player rules: <strong>{bestFree.label}</strong>, {fmtNet(bestFree.net)}, which is {formatPts(Math.max(0, bestFree.net - score(sorted[0])!))} more than the best plan with them.</p>
+	{/if}
 	{#if jobs.length}
 		<div class="ms-results">
 			{#each sorted as j, i (j.id)}
@@ -389,7 +422,7 @@
 				{@const tm = timing.get(j.id)}
 				<div class="ms-row" class:is-open={open}>
 					<button class="ms-row-head" disabled={j.state !== 'done'} onclick={() => (expanded = open ? null : j.id)}>
-						<span class="ms-row-label">{j.label}</span>
+						<span class="ms-row-label">{j.label}{#if ruleCost(j) !== null}<span class="ms-row-cost" title="The same chips with no player rules score {fmtNet(score(twin.get(j.id.slice(1))!))}">{Math.abs(ruleCost(j)!) < 0.005 ? 'Rules cost nothing' : `Rules cost ${formatPts(ruleCost(j)!)}`}</span>{/if}</span>
 						<span class="ms-row-status">
 							{#if j.state === 'queued'}Waiting
 							{:else if j.state === 'running'}<span class="ms-spinner ms-spinner--sm"></span>{j.best !== null ? `best so far ${fmtNet(net(j.best))}` : 'starting'}{j.bound !== null ? ` · at most ${fmtNet(net(j.bound))}` : ''}
@@ -479,6 +512,9 @@
 	.ms-group { font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-text-2); margin: 10px 2px 2px; }
 	.ms-group:first-child { margin-top: 0; }
 	.ms-limits { display: flex; flex-direction: column; gap: 6px; }
+	.ms-check { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: var(--color-text-1); cursor: pointer; line-height: 1.4; }
+	.ms-check input { margin-top: 2px; accent-color: var(--color-accent); }
+	.ms-row-cost { display: block; font-size: 11px; font-weight: 400; color: var(--color-text-3); margin-top: 1px; }
 	.ms-limits-head { display: flex; align-items: center; justify-content: space-between; }
 	.ms-link { font-size: 12px; font-weight: 600; color: var(--color-accent-light); }
 	.ms-link:hover { color: var(--color-text-0); }

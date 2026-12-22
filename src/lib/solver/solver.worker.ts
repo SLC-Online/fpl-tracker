@@ -26,6 +26,9 @@ export interface RunRequest {
 	hideNoGain: boolean;
 	keepIds: number[];
 	avoidIds: number[];
+	/** Rules the instant search can't honour: these use the exact solver. */
+	sellIds: number[];
+	buyIds: number[];
 }
 
 export interface WorkerPlan extends RankedPlan { proven: boolean }
@@ -78,7 +81,7 @@ function mipRanked(highs: any, req: RunRequest, players: SolverPlayer[], transfe
 		const r = solve(highs, {
 			players, squadIds: req.squadIds, bank: req.bank, freeTransfers: req.freeTransfers,
 			weights: req.weights, rules: req.rules, transfers, exclude, timeLimitSeconds: 120,
-			keepIds: req.keepIds, avoidIds: req.avoidIds
+			keepIds: req.keepIds, avoidIds: req.avoidIds, sellIds: req.sellIds, buyIds: req.buyIds
 		});
 		if (r.squadIds.length !== req.rules.squadSize) break;
 		exclude.push(r.squadIds);
@@ -111,7 +114,9 @@ self.onmessage = async (ev: MessageEvent<RunRequest>) => {
 		const players: SolverPlayer[] = req.players.map((p) => ({ ...p, proj: Float64Array.from(p.proj) }));
 		post({ type: 'calibration', msPerUnit: calibrate(players, req.squadIds, req.weights) });
 
-		const ranked = Math.min(3, req.maxTransfers);
+		// Forced sales or purchases can't go through the instant search: every depth uses the exact solver.
+		const forced = (req.sellIds?.length ?? 0) + (req.buyIds?.length ?? 0) > 0;
+		const ranked = forced ? 0 : Math.min(3, req.maxTransfers);
 		if (ranked >= 1) {
 			post({ type: 'stage', label: ranked === 3 ? 'Searching 1–3 transfers' : `Searching 1–${ranked} transfers` });
 			let tDepth = performance.now();
@@ -129,10 +134,10 @@ self.onmessage = async (ev: MessageEvent<RunRequest>) => {
 				}
 			});
 		}
-		if (req.maxTransfers > 3 || req.wildcard) {
+		if (req.maxTransfers > 3 || req.wildcard || forced) {
 			post({ type: 'stage', label: 'Loading the solver' });
 			const highs = await getHighs();
-			for (let d = 4; d <= req.maxTransfers; d++) {
+			for (let d = forced ? 1 : 4; d <= req.maxTransfers; d++) {
 				post({ type: 'stage', label: `Solving ${d} transfers` });
 				const t = performance.now();
 				post({ type: 'depth', depth: d, plans: mipRanked(highs, req, players, { exactly: d }), ms: performance.now() - t });

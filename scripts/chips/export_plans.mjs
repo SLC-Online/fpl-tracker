@@ -7,6 +7,10 @@
 //         plans?: ["BB15 WC18", ...], fromSearch?: n }] }
 //   plans:      chip labels (WC/FH/BB/TC + GW); weeks are fixed as given.
 //   fromSearch: the top n from fpl_project/bench/chip_plans/<manager>_GW<u>.json
+//   enumerate:  ["WC","FH","TC"] with weeks: [16,17,18,19] solves every order
+//               of those chips over those weeks; contains: "TC16" keeps only
+//               labels containing that; top: n shows the best n.
+// spec.name: output file name (default: the manager id)
 // Scoring matches plan_chips.mjs: decay 1, the Wildcard's gain over the same
 // plan without it divided by the wildcard timing factor.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -38,8 +42,10 @@ const solve = (schedule, limits) => {
 };
 let searchTop = [];
 try { searchTop = JSON.parse(readFileSync(new URL(`../../../fpl_project/bench/chip_plans/${spec.manager}_GW${u}.json`, import.meta.url), 'utf8')).final.map((x) => x.chips); } catch {}
+const orders = (chips, weeks) => chips.length ? weeks.flatMap((w) => orders(chips.slice(1), weeks.filter((x) => x !== w)).map((rest) => [`${chips[0]}${w}`, ...rest])) : [[]];
 const groups = await Promise.all(spec.groups.map(async (g) => {
-	const labels = g.plans ?? searchTop.slice(0, g.fromSearch ?? 5);
+	let labels = g.plans ?? searchTop.slice(0, g.fromSearch ?? 5);
+	if (g.enumerate) labels = orders(g.enumerate, g.weeks).map((o) => o.join(' ')).filter((l) => !g.contains || l.includes(g.contains));
 	const plans = await Promise.all(labels.map(async (l) => {
 		const schedule = parse(l);
 		const r = await solve(schedule, g.limits);
@@ -59,9 +65,9 @@ const groups = await Promise.all(spec.groups.map(async (g) => {
 		return { label: label(schedule), schedule, net: score - base, raw: r.objective - base, result: res };
 	}));
 	plans.sort((a, b) => b.net - a.net);
-	return { title: g.title, plans };
+	return { title: g.title, plans: g.top ? plans.slice(0, g.top) : plans };
 }));
 const dir = new URL('../../static/plans/', import.meta.url).pathname;
 mkdirSync(dir, { recursive: true });
-writeFileSync(`${dir}${spec.manager}.json`, JSON.stringify({ manager: spec.manager, gws, decay: 1, keep: spec.keep ?? [], made: new Date().toISOString(), groups }));
-console.log(`wrote ${dir}${spec.manager}.json`);
+writeFileSync(`${dir}${spec.name ?? spec.manager}.json`, JSON.stringify({ manager: spec.manager, gws, decay: 1, keep: spec.keep ?? [], made: new Date().toISOString(), groups }));
+console.log(`wrote ${dir}${spec.name ?? spec.manager}.json`);

@@ -136,9 +136,12 @@ export interface SolveRequest {
 	exclude?: number[][];
 	/** Extra HiGHS options (tuning). */
 	highsOptions?: Record<string, unknown>;
-	/** Player rules: owned players that can't be sold, players that can't be bought. */
+	/** Player rules for this week: keepIds can't be sold, avoidIds can't be bought,
+	 *  sellIds must leave the squad, buyIds must join it. */
 	keepIds?: number[];
 	avoidIds?: number[];
+	sellIds?: number[];
+	buyIds?: number[];
 }
 
 export interface SolveResult {
@@ -276,6 +279,8 @@ export function buildModel(req: SolveRequest): { lp: string; variables: number; 
 	const inPool = new Set(pool.map((p) => p.id));
 	for (const id of req.keepIds ?? []) if (owned.has(id) && inPool.has(id)) row(`keep${id}`, `x${id} = 1`);
 	for (const id of req.avoidIds ?? []) if (!owned.has(id) && inPool.has(id)) row(`avoid${id}`, `x${id} = 0`);
+	for (const id of req.sellIds ?? []) if (inPool.has(id)) row(`sell${id}`, `x${id} = 0`);
+	for (const id of req.buyIds ?? []) if (inPool.has(id)) row(`buy${id}`, `x${id} = 1`);
 
 	// Transfers = number of new players bought
 	const bought = pool.filter((p) => !owned.has(p.id)).map(x);

@@ -1,33 +1,28 @@
-// Checks that player rules hold in both solvers (real GW15 squad of 403851, 3 weeks).
+// Player rules: each verb on a real squad (9919536, next gameweek, 3 weeks, no chips).
 import { loadShared, realState, inputsAt, makePool } from './common.mjs';
-import { rankedSearch } from '../../src/lib/solver/ranked-search.ts';
+import { rulesHold } from '../../src/lib/solver/multi-week.ts';
 const S = await loadShared();
-const st = await realState(S, 403851, 15);
-const { req: full } = await inputsAt(S, 15, st, 0.85);
+const u = S.bs.events.find((e) => e.is_next).id;
+const st = await realState(S, 9919536, u);
+const { req: full, gws } = await inputsAt(S, u, st, 1);
 const req = { ...full, weights: full.weights.slice(0, 3), players: full.players.map((p) => ({ ...p, proj: p.proj.slice(0, 3) })) };
 const nm = (id) => S.elements.get(id).web_name;
-const run = makePool(1, 600);
-const haaland = st.squadIds.find((id) => nm(id) === 'Haaland');
-const sched = { 0: 'wildcard', 2: 'freehit' };
-const wc = await run({ ...req, schedule: sched });
-const bought = wc.weeks[0].squad.filter((id) => !st.squadIds.includes(id));
-const avoidId = bought.find((id) => wc.weeks[2].squad.includes(id)) ?? bought[0];
-const show = (label, r) => console.log(`${label}\n   ${r.status} ${r.objective.toFixed(2)} | Haaland in the squad that plays GW15/16/17: ${r.weeks.map((w) => w.squad.includes(haaland) ? 'yes' : 'no').join('/')} | ${nm(avoidId)} in any squad: ${r.weeks.some((w) => w.squad.includes(avoidId)) ? 'yes' : 'no'}`);
-show(`No rules (Wildcard GW15, Free Hit GW17)`, wc);
-show(`Keep Haaland, Free Hit too; avoid ${nm(avoidId)}, Free Hit too`, await run({ ...req, schedule: sched, keep: [{ id: haaland, weeks: [0, 1, 2], inFreeHit: true }], avoid: [{ id: avoidId, weeks: [0, 1, 2], inFreeHit: true }] }, undefined));
-show(`Keep Haaland, Free Hit may leave him out; avoid ${nm(avoidId)} but Free Hit may pick him`, await run({ ...req, schedule: sched, keep: [{ id: haaland, weeks: [0, 1, 2], inFreeHit: false }], avoid: [{ id: avoidId, weeks: [0, 1, 2], inFreeHit: false }] }));
-show(`Keep Haaland until GW16 only (may go in GW17)`, await run({ ...req, schedule: {}, keep: [{ id: haaland, weeks: [0, 1], inFreeHit: false }] }));
-const twr = rankedSearch({ ...req, proj: undefined, players: req.players.map((p) => ({ ...p, proj: Float64Array.from(p.proj) })), maxTransfers: 2, topN: 10, keepIds: [haaland], avoidIds: [avoidId] });
-const tw = { plans: twr.byDepth.flat() };
-console.log(`This week, keep Haaland, avoid ${nm(avoidId)}: ${tw.plans.length} plans; any sells Haaland: ${tw.plans.some((p) => p.transfers.some((t) => t.out === haaland))}; any buys ${nm(avoidId)}: ${tw.plans.some((p) => p.transfers.some((t) => t.in === avoidId))}`);
-// A player the plan does sell: keep him in every week, then only in GW15.
-const plain = await run({ ...req, schedule: {} });
-const soldId = st.squadIds.find((id) => !plain.weeks[0].squad.includes(id)) ?? st.squadIds.find((id) => !plain.weeks[2].squad.includes(id));
-const has = (r) => r.weeks.map((w) => (w.squad.includes(soldId) ? 'yes' : 'no')).join('/');
-console.log(`No rules, no chips: ${nm(soldId)} held GW15/16/17: ${has(plain)} (${plain.objective.toFixed(2)})`);
-const k1 = await run({ ...req, schedule: {}, keep: [{ id: soldId, weeks: [0, 1, 2], inFreeHit: false }] });
-console.log(`Keep ${nm(soldId)} every week: ${has(k1)} (${k1.objective.toFixed(2)})`);
-const k2 = await run({ ...req, schedule: {}, keep: [{ id: soldId, weeks: [0], inFreeHit: false }] });
-console.log(`Keep ${nm(soldId)} in GW15 only: ${has(k2)} (${k2.objective.toFixed(2)})`);
-const fhRaya = (await run({ ...req, schedule: sched, avoid: [{ id: avoidId, weeks: [0, 1, 2], inFreeHit: false }] })).weeks.map((w) => (w.squad.includes(avoidId) ? 'yes' : 'no')).join('/');
-console.log(`Avoid ${nm(avoidId)}, Free Hit may pick him: in squad GW15/16/17 (FH GW17): ${fhRaya}`);
+const byName = (n) => [...S.elements.keys()].find((id) => nm(id) === n);
+const run = makePool(3, 600);
+const hz = byName('Haaland'), saka = byName('Saka');
+const held = (r, id) => r.weeks.map((w) => (w.squad.includes(id) ? 'in' : '–')).join(' ');
+const base = await run(req);
+const bought = base.weeks.flatMap((w) => w.transfers.map((t) => t.in)).find((id) => !st.squadIds.includes(id));
+const cases = [
+	['Sell Haaland, from GW' + gws[1], { verb: 'sell', id: hz, weeks: [1, 2] }],
+	['Buy Saka, from now', { verb: 'buy', id: saka, weeks: [0, 1, 2] }],
+	[`Avoid ${nm(bought)} (the plan buys him)`, { verb: 'avoid', id: bought, weeks: [0, 1, 2] }],
+	['Keep Saka (not owned: only binds if bought) + Buy Saka GW' + gws[1], [{ verb: 'keep', id: saka, weeks: [0, 1, 2] }, { verb: 'buy', id: saka, weeks: [1] }]]
+];
+console.log(`no rules: ${base.objective.toFixed(2)} | Haaland ${held(base, hz)} | Saka ${held(base, saka)} | ${nm(bought)} ${held(base, bought)}`);
+for (const [label, rule] of cases) {
+	const rules = [rule].flat().map((r) => ({ freeHit: false, ...r }));
+	const r = await run({ ...req, playerRules: rules });
+	const ok = rulesHold({ ...req, playerRules: rules }, r.weeks);
+	console.log(`${label}: ${r.status} ${r.objective.toFixed(2)} (cost ${(base.objective - r.objective).toFixed(2)}) | Haaland ${held(r, hz)} | Saka ${held(r, saka)} | ${nm(bought)} ${held(r, bought)} | rules hold: ${ok}`);
+}

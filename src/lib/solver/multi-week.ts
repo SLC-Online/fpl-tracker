@@ -25,6 +25,19 @@ export type ChipName = 'wildcard' | 'freehit' | 'bboost' | '3xc';
 /** Which weeks (indices into the horizon) a chip may be played, and whether it must be. */
 export interface ChipSpec { weeks: number[]; mustUse: boolean }
 
+/**
+ * A rule about one player in some weeks:
+ *   keep  he's never sold (an owned player stays; a player the plan buys stays bought);
+ *   sell  he's out of the squad;
+ *   buy   he's in the squad;
+ *   avoid he's never bought (an owned player can still be held, but not bought back).
+ * freeHit: the rule also applies to a Free Hit squad played in those weeks.
+ * (Keep: a Free Hit squad must hold him while he's owned. Buy: it must hold him.
+ *  Sell and avoid: it must leave him out.)
+ */
+export type RuleVerb = 'keep' | 'sell' | 'buy' | 'avoid';
+export interface ModelRule { id: number; verb: RuleVerb; weeks: number[]; freeHit: boolean }
+
 export interface MultiRequest {
 	players: SolverPlayer[];            // proj[t] for t in the horizon
 	squadIds: number[];
@@ -49,21 +62,14 @@ export interface MultiRequest {
 	maxTransfersPerWeek?: number;       // optional cap to keep plans sensible
 	/** At most `max` transfers across these weeks (indices); Wildcard weeks don't count. */
 	transferLimits?: { weeks: number[]; max: number }[];
-	/**
-	 * Player rules (week indices into the horizon):
-	 *  keep:  he can't be sold in these weeks; inFreeHit = he must also be in
-	 *         a Free Hit squad played in them (while he's owned).
-	 *  avoid: he can't be bought in these weeks; inFreeHit = nor picked for a
-	 *         Free Hit squad in them.
-	 */
-	keep?: { id: number; weeks: number[]; inFreeHit: boolean }[];
+	/** Player rules, in the weeks given (indices into the horizon). See ModelRule. */
+	playerRules?: ModelRule[];
 	/**
 	 * Weight for the chips' own extra points (Bench Boost bench, Triple
 	 * Captain's third share), per week. Default: the same as `weights`. Set
 	 * to 1s to compare chip weeks without the decay pushing chips early.
 	 */
 	chipWeights?: number[];
-	avoid?: { id: number; weeks: number[]; inFreeHit: boolean }[];
 	timeLimitSeconds?: number;
 	/** Squad-week sets to rule out (for next-best alternatives): each entry is the full plan's buys. */
 	excludePlans?: { t: number; id: number }[][];
@@ -267,23 +273,26 @@ export function buildMultiModel(req: MultiRequest) {
 	// Player rules
 	{
 		const byId = new Map(pool.map((p) => [p.id, p]));
-		for (const k of req.keep ?? []) {
-			const p = byId.get(k.id);
+		for (const r of req.playerRules ?? []) {
+			const p = byId.get(r.id);
 			if (!p) continue;
-			for (const t of k.weeks) {
+			for (const t of r.weeks) {
 				if (t < 0 || t >= T) continue;
-				if (owned.has(p.id)) row(`${SO(p, t)} = 0`);
-				row(`${SN(p, t)} = 0`);
-				if (k.inFreeHit && FH.has(t)) row(`${Z(p, t)} - ${X(p, t)} - fh_${t} >= -1`);
-			}
-		}
-		for (const a of req.avoid ?? []) {
-			const p = byId.get(a.id);
-			if (!p) continue;
-			for (const t of a.weeks) {
-				if (t < 0 || t >= T) continue;
-				row(`${B(p, t)} = 0`);
-				if (a.inFreeHit && FH.has(t)) row(`${Z(p, t)} = 0`);
+				const fhSquad = r.freeHit && FH.has(t);
+				if (r.verb === 'keep') {
+					if (owned.has(p.id)) row(`${SO(p, t)} = 0`);
+					row(`${SN(p, t)} = 0`);
+					if (fhSquad) row(`${Z(p, t)} - ${X(p, t)} - fh_${t} >= -1`);
+				} else if (r.verb === 'avoid') {
+					row(`${B(p, t)} = 0`);
+					if (fhSquad) row(`${Z(p, t)} = 0`);
+				} else if (r.verb === 'sell') {
+					row(`${X(p, t)} = 0`);
+					if (fhSquad) row(`${Z(p, t)} = 0`);
+				} else {
+					row(`${X(p, t)} = 1`);
+					if (fhSquad) row(`${Z(p, t)} - fh_${t} >= 0`);
+				}
 			}
 		}
 	}
@@ -434,6 +443,23 @@ export function rescorePlan(req: MultiRequest, weeks: MultiWeek[]) {
  * much. Moves are never taken out of a Wildcard week (making them there is
  * the point) or put into a Free Hit week. No figure changes; only timing.
  */
+/** Does a plan's sequence of squads obey every player rule? */
+export function rulesHold(req: MultiRequest, states: { squad: number[] }[]): boolean {
+	const rules = req.playerRules ?? [];
+	if (!rules.length) return true;
+	let prev = new Set(req.squadIds);
+	for (let t = 0; t < states.length; t++) {
+		const cur = new Set(states[t].squad);
+		for (const r of rules) {
+			if (!r.weeks.includes(t)) continue;
+			const had = prev.has(r.id), has = cur.has(r.id);
+			if ((r.verb === 'keep' && had && !has) || (r.verb === 'avoid' && !had && has) || (r.verb === 'sell' && has) || (r.verb === 'buy' && !has)) return false;
+		}
+		prev = cur;
+	}
+	return true;
+}
+
 export function delayFreeMoves(req: MultiRequest, res: MultiResult): MultiResult {
 	let weeks = res.weeks.map((w) => ({ ...w, transfers: [...w.transfers] }));
 	const base = rescorePlan(req, weeks);
@@ -453,14 +479,11 @@ export function delayFreeMoves(req: MultiRequest, res: MultiResult): MultiResult
 				// Nor a transfer limit.
 				if ((req.transferLimits ?? []).some((lim) => lim.weeks.includes(t + 1) && !lim.weeks.includes(t)
 					&& lim.weeks.reduce((n, u) => n + trialCount(u), 0) + 1 > lim.max)) continue;
-				// Nor may the delay break a player rule.
-				if ((req.keep ?? []).some((k) => k.id === mv.out && k.weeks.includes(t + 1))) continue;
-				if ((req.avoid ?? []).some((a) => a.id === mv.in && a.weeks.includes(t + 1))) continue;
 				const trial = weeks.map((w) => ({ ...w, transfers: [...w.transfers] }));
 				trial[t].transfers = trial[t].transfers.filter((x) => x !== mv);
 				trial[t + 1].transfers = [...trial[t + 1].transfers, mv];
 				const r = rescorePlan(req, trial);
-				if (r && r.total >= best - 1e-9) {
+				if (r && r.total >= best - 1e-9 && rulesHold(req, r.states)) {
 					weeks = trial;
 					best = r.total;
 					const prev = delayed.find((d) => d.out === mv.out && d.in === mv.in);

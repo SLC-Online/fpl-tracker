@@ -23,6 +23,22 @@
 	// (hidden behind Data), so switching views keeps its results and any
 	// solve still running.
 	let solverOpened = $state(false);
+	// A tapped player's rule opens in the Solver's player rules.
+	let solverPanel: { ruleFor: (id: number) => void } | undefined = $state();
+	function openRuleFor(id: number) {
+		backToSolver = false;
+		deselectPlayer();
+		rightMode = 'solver';
+		pendingRule = id;
+	}
+	let pendingRule = $state<number | null>(null);
+	$effect(() => {
+		if (pendingRule === null || !solverPanel) return;
+		const id = pendingRule;
+		pendingRule = null;
+		solverPanel.ruleFor(id);
+		requestAnimationFrame(() => document.querySelector('.sp-rules')?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+	});
 	// ?id=<manager>&plans=<file>: open that team with saved plans in Across weeks.
 	const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
 	const preloadPlans = urlParams?.get('plans') ?? '';
@@ -1378,6 +1394,7 @@
 									<div class="text-[11px] font-semibold truncate">{transferOutPlayer.web_name}</div>
 									<div class="text-[9px] text-[var(--color-text-3)]">Sell {formatPrice(transferOutPlayer.selling_price)} · Budget {formatPrice(workingBank + transferOutPlayer.selling_price)}</div>
 								</div>
+								<button class="text-[10px] font-semibold text-[var(--color-accent-light)] hover:text-[var(--color-text-0)] flex-shrink-0" onclick={() => openRuleFor(transferOutPlayer!.element_id)}>Player rule</button>
 								<label class="flex items-center gap-1 cursor-pointer flex-shrink-0">
 									<input type="checkbox" bind:checked={budgetFilterOn} class="w-3 h-3 rounded accent-[var(--color-accent)]" />
 									<span class="text-[8px] text-[var(--color-text-2)]">Affordable</span>
@@ -1559,6 +1576,7 @@
 				{#if solverOpened}
 					<div class="solver-pane" class:hidden={rightMode !== 'solver'}>
 						<SolverPanel
+							bind:this={solverPanel}
 							squad={baseSquad}
 							{sellingOptions}
 							bank={baseBank}

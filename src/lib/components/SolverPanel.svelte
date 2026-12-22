@@ -10,7 +10,7 @@
 	import type { RunRequest, WorkerMessage, WorkerPlan } from '$lib/solver/solver.worker';
 	import { groupPlans } from '$lib/solver/group-plans';
 	import MultiSolver, { type ChipWindowAvail, type MultiPlan } from './MultiSolver.svelte';
-	import { loadRules, saveRules, describeRule, defaultFreeHitExempt, multiRules, weekRules, type PlayerRule, type RuleWhen } from '$lib/player-rules';
+	import { loadRules, saveRules, explain, shortText, defaultFreeHit, modelRules, weekRules, VERBS, type PlayerRule, type RuleVerb } from '$lib/player-rules';
 
 	export interface SolverPreview {
 		squadIds: number[];
@@ -55,38 +55,39 @@
 	let playerRules = $state<PlayerRule[]>([]);
 	$effect(() => { playerRules = loadRules(rulesKey); });
 	function setRules(next: PlayerRule[]) { playerRules = next; saveRules(rulesKey, next); }
-	let adding = $state(false);
+	// The rule being written or edited (null = none). editing = its index when changing an existing one.
+	let draft = $state<PlayerRule | null>(null);
+	let editing = $state<number | null>(null);
+	let picking = $state(false);
 	let ruleQuery = $state('');
-	let rulePick = $state<number | null>(null);
-	let ruleWhen = $state<RuleWhen>('always');
-	let ruleGw = $state(0);
-	let ruleFh = $state(true);
 	const owns = (id: number) => squad.some((p) => p.element_id === id);
 	const ruleName = (id: number) => byId.get(id)?.web_name ?? squad.find((p) => p.element_id === id)?.web_name ?? '…';
 	const fold = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 	let ruleMatches = $derived.by(() => {
 		const q = fold(ruleQuery.trim());
 		if (!q) return [];
-		const taken = new Set(playerRules.map((r) => r.id));
 		return allPlayers
-			.filter((p) => !taken.has(p.element_id) && fold(`${p.web_name} ${p.first_name ?? ''} ${p.second_name ?? ''}`).includes(q))
+			.filter((p) => fold(`${p.web_name} ${p.first_name ?? ''} ${p.second_name ?? ''}`).includes(q))
 			.sort((a, b) => Number(owns(b.element_id)) - Number(owns(a.element_id)) || (b.now_cost ?? 0) - (a.now_cost ?? 0))
 			.slice(0, 6);
 	});
-	function startRule(id: number) {
-		rulePick = id;
+	/** Start a rule for a player (from the search, or a tap on the pitch). */
+	export function ruleFor(id: number) {
+		const at = playerRules.findIndex((r) => r.id === id);
+		if (at >= 0) { editing = at; draft = { ...playerRules[at] }; }
+		else { editing = null; const verb: RuleVerb = owns(id) ? 'keep' : 'avoid'; draft = { id, verb, from: null, to: null, freeHit: defaultFreeHit(verb) }; }
+		picking = false;
 		ruleQuery = '';
-		ruleWhen = 'always';
-		ruleGw = horizon[1] ?? horizon[0] ?? 0;
-		ruleFh = defaultFreeHitExempt(owns(id) ? 'keep' : 'avoid');
 	}
-	function addRule() {
-		if (rulePick === null) return;
-		const kind = owns(rulePick) ? 'keep' : 'avoid';
-		setRules([...playerRules, { id: rulePick, kind, when: ruleWhen, gw: ruleGw, freeHitExempt: ruleFh }]);
-		rulePick = null;
-		adding = false;
+	function setVerb(v: RuleVerb) { if (draft) draft = { ...draft, verb: v, freeHit: defaultFreeHit(v) }; }
+	function saveDraft() {
+		if (!draft) return;
+		const r = { ...draft, ...(draft.from !== null && draft.to !== null && draft.to < draft.from ? { from: draft.to, to: draft.from } : {}) };
+		setRules(editing === null ? [...playerRules, r] : playerRules.map((x, i) => (i === editing ? r : x)));
+		draft = null; editing = null;
 	}
+	function cancelDraft() { draft = null; editing = null; picking = false; }
+
 
 	// ─── Settings ──────────────────────────────────────────────────────────
 	let maxTransfers = $state(2);
@@ -119,7 +120,7 @@
 	});
 	let horizon = $derived(gws.slice(0, weeks));
 	let weights = $derived(horizon.map((_, i) => Math.pow(decay, i)));
-	let multiPlayerRules = $derived(multiRules(playerRules, horizon));
+	let multiPlayerRules = $derived(modelRules(playerRules, horizon));
 	let nowRules = $derived(weekRules(playerRules, horizon[0] ?? 0));
 
 	// Unclear selling prices the user has confirmed (FPL app > Transfers).
@@ -253,7 +254,7 @@
 			players: solverPlayers.map((p) => ({ ...p, proj: [...p.proj] })),
 			squadIds, bank, freeTransfers, weights, rules: $state.snapshot(rules) as FplRules,
 			maxTransfers, topN, wildcard, hideNoGain: !showNoGain,
-			keepIds: [...nowRules.keepIds], avoidIds: [...nowRules.avoidIds]
+			keepIds: [...nowRules.keepIds], avoidIds: [...nowRules.avoidIds], sellIds: [...nowRules.sellIds], buyIds: [...nowRules.buyIds]
 		};
 		worker.postMessage(req);
 	}
@@ -477,61 +478,72 @@
 	<div class="sp-card sp-rules">
 		<div class="sp-rules-head">
 			<span class="sp-label">Player rules</span>
-			{#if !adding}<button class="sp-rules-add" onclick={() => { adding = true; rulePick = null; ruleQuery = ''; }}>Add</button>{/if}
+			{#if !draft && !picking}<button class="sp-rules-add" onclick={() => { picking = true; ruleQuery = ''; }}>Add</button>{/if}
 		</div>
 		{#if playerRules.length}
 			<ul class="sp-rules-list">
 				{#each playerRules as r, i (r.id)}
-					<li>
-						<span class="sp-rules-name">{ruleName(r.id)}</span>
-						<span class="sp-rules-what" class:keep={r.kind === 'keep'}>{describeRule(r)}</span>
-						<button class="sp-rules-x" aria-label="Remove rule for {ruleName(r.id)}" onclick={() => setRules(playerRules.filter((_, j) => j !== i))}>×</button>
+					<li class:is-editing={editing === i}>
+						<button class="sp-rules-item" onclick={() => ruleFor(r.id)} title={explain(r, ruleName(r.id), owns(r.id))}>
+							<span class="sp-rules-name">{ruleName(r.id)}</span>
+							<span class="sp-rules-what sp-rules-what--{r.verb}">{shortText(r)}</span>
+						</button>
+						<button class="sp-rules-x" aria-label="Remove the rule for {ruleName(r.id)}" onclick={() => { setRules(playerRules.filter((_, j) => j !== i)); if (editing === i) cancelDraft(); }}>×</button>
 					</li>
 				{/each}
 			</ul>
-		{:else if !adding}
-			<p class="sp-rules-empty">Players the solver mustn't sell or buy. None set.</p>
+		{:else if !draft && !picking}
+			<p class="sp-rules-empty">Choose players to keep, sell, buy or avoid. You can also tap a player on the pitch.</p>
 		{/if}
-		{#if adding}
+
+		{#if picking}
 			<div class="sp-rules-form">
-				{#if rulePick === null}
-					<!-- svelte-ignore a11y_autofocus -->
-					<input class="sp-select" placeholder="Player name" bind:value={ruleQuery} autofocus />
-					{#if ruleMatches.length}
-						<div class="sp-rules-matches">
-							{#each ruleMatches as p (p.element_id)}
-								<button onclick={() => startRule(p.element_id)}>
-									<span>{p.web_name}</span>
-									<span class="sp-rules-meta">{owns(p.element_id) ? 'in your squad' : `£${(p.now_cost / 10).toFixed(1)}m`}</span>
-								</button>
-							{/each}
-						</div>
-					{/if}
-					<button class="sp-rules-cancel" onclick={() => (adding = false)}>Cancel</button>
-				{:else}
-					{@const keep = owns(rulePick)}
-					<div class="sp-rules-row">
-						<strong>{keep ? 'Don’t sell' : 'Don’t buy'} {ruleName(rulePick)}</strong>
-						<select class="sp-select sp-rules-when" bind:value={ruleWhen}>
-							<option value="always">in any week</option>
-							<option value="before">before</option>
-							<option value="after">after</option>
-						</select>
-						{#if ruleWhen !== 'always'}
-							<select class="sp-select sp-rules-gw" bind:value={ruleGw}>
-								{#each horizon as g}<option value={g}>GW{g}</option>{/each}
-							</select>
-						{/if}
-					</div>
-					<label class="sp-check">
-						<input type="checkbox" bind:checked={ruleFh} />
-						<span>{keep ? 'A Free Hit squad may leave him out' : 'A Free Hit squad may still pick him'}</span>
-					</label>
-					<div class="sp-rules-row">
-						<button class="sp-btn" onclick={addRule}>Add rule</button>
-						<button class="sp-rules-cancel" onclick={() => { rulePick = null; adding = false; }}>Cancel</button>
+				<!-- svelte-ignore a11y_autofocus -->
+				<input class="sp-select" placeholder="Player name" bind:value={ruleQuery} autofocus />
+				{#if ruleMatches.length}
+					<div class="sp-rules-matches">
+						{#each ruleMatches as p (p.element_id)}
+							<button onclick={() => ruleFor(p.element_id)}>
+								<span>{p.web_name}</span>
+								<span class="sp-rules-meta">{owns(p.element_id) ? 'In your squad' : `£${(p.now_cost / 10).toFixed(1)}m`}</span>
+							</button>
+						{/each}
 					</div>
 				{/if}
+				<button class="sp-rules-cancel" onclick={cancelDraft}>Cancel</button>
+			</div>
+		{/if}
+
+		{#if draft}
+			{@const d = draft}
+			<div class="sp-rules-form">
+				<div class="sp-rules-who">{ruleName(d.id)}{#if owns(d.id)}<span class="sp-rules-meta">In your squad</span>{/if}</div>
+				<div class="sp-seg sp-rules-verbs" role="radiogroup" aria-label="Rule">
+					{#each VERBS as v}
+						<button class="sp-seg-btn" class:on={d.verb === v.verb} role="radio" aria-checked={d.verb === v.verb} onclick={() => setVerb(v.verb)}>{v.label}</button>
+					{/each}
+				</div>
+				<div class="sp-rules-row">
+					<span>From</span>
+					<select class="sp-select" value={d.from ?? ''} onchange={(e) => (draft = { ...d, from: (e.currentTarget as HTMLSelectElement).value === '' ? null : +(e.currentTarget as HTMLSelectElement).value })}>
+						<option value="">now</option>
+						{#each horizon.slice(1) as g}<option value={g}>GW{g}</option>{/each}
+					</select>
+					<span>to</span>
+					<select class="sp-select" value={d.to ?? ''} onchange={(e) => (draft = { ...d, to: (e.currentTarget as HTMLSelectElement).value === '' ? null : +(e.currentTarget as HTMLSelectElement).value })}>
+						{#each horizon as g}<option value={g}>GW{g}</option>{/each}
+						<option value="">the end</option>
+					</select>
+				</div>
+				<label class="sp-check">
+					<input type="checkbox" checked={d.freeHit} onchange={(e) => (draft = { ...d, freeHit: (e.currentTarget as HTMLInputElement).checked })} />
+					<span>Applies to a Free Hit squad too</span>
+				</label>
+				<p class="sp-rules-says">{explain(d, ruleName(d.id), owns(d.id))}</p>
+				<div class="sp-rules-row">
+					<button class="sp-btn" onclick={saveDraft}>{editing === null ? 'Add rule' : 'Save'}</button>
+					<button class="sp-rules-cancel" onclick={cancelDraft}>Cancel</button>
+				</div>
 			</div>
 		{/if}
 	</div>
@@ -743,7 +755,14 @@
 	.sp-rules-add:hover { color: var(--color-text-0); }
 	.sp-rules-empty { font-size: 12px; color: var(--color-text-3); }
 	.sp-rules-list { display: flex; flex-direction: column; gap: 2px; }
-	.sp-rules-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: 8px; font-size: 12px; padding: 3px 0; }
+	.sp-rules-list li { display: flex; align-items: center; gap: 6px; }
+	.sp-rules-item { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; font-size: 12px; padding: 4px 6px; margin: 0 -6px; border-radius: 6px; text-align: left; }
+	.sp-rules-item:hover, .is-editing .sp-rules-item { background: var(--color-surface-3); }
+	.sp-rules-what--keep, .sp-rules-what--buy { color: var(--color-rise); }
+	.sp-rules-what--sell, .sp-rules-what--avoid { color: var(--color-fall); }
+	.sp-rules-who { display: flex; align-items: baseline; gap: 8px; font-size: 14px; font-weight: 600; color: var(--color-text-0); }
+	.sp-rules-verbs .sp-seg-btn { flex: 1; }
+	.sp-rules-says { font-size: 12px; line-height: 1.45; color: var(--color-text-1); background: var(--color-surface-1, rgba(8, 13, 25, 0.35)); border-radius: 6px; padding: 7px 9px; }
 	.sp-rules-name { color: var(--color-text-0); font-weight: 600; }
 	.sp-rules-what { color: var(--color-text-2); }
 	.sp-rules-x { color: var(--color-text-3); font-size: 15px; line-height: 1; padding: 0 2px; }

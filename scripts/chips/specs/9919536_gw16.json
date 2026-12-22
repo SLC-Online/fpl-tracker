@@ -1,0 +1,3 @@
+{ "manager": 9919536, "name": "9919536_gw16", "groups": [
+  { "title": "Best orders (Wildcard, Free Hit and Triple Captain, all in GW16–19)", "enumerate": ["WC", "FH", "TC"], "weeks": [16, 17, 18, 19], "top": 8 },
+  { "title": "Triple Captain this week (GW16)", "enumerate": ["WC", "FH", "TC"], "weeks": [16, 17, 18, 19], "contains": "TC16", "top": 4 } ] }
