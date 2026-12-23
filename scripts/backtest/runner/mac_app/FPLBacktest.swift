@@ -8,7 +8,7 @@ import Cocoa
 import WebKit
 
 private let info = Bundle.main.infoDictionary ?? [:]
-private let trackerDir = (info["FPLTrackerDir"] as? String) ?? "/Users/edbeesley/world-cup-fantasy/fpl-tracker"
+private let trackerDir = (info["FPLTrackerDir"] as? String) ?? "/Users/edbeesley/Projects/fpl-sorted/code/fpl-tracker"
 private let node = (info["NodePath"] as? String) ?? "/opt/homebrew/bin/node"
 private let port = 18766
 private let base = URL(string: "http://127.0.0.1:\(port)")!

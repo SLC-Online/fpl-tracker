@@ -10,7 +10,7 @@ gains[k] = time-weighted gain over no chips of a wildcard k weeks from the start
 
 Run (needs numpy, scipy; matplotlib for the chart):
     /usr/bin/python3 scripts/backtest/fit_wildcard_curve.py \
-        ~/world-cup-fantasy/fpl_project/bench/backtest_runs [chart.png]
+        ~/Projects/fpl-sorted/code/fpl_project/bench/backtest_runs [chart.png]
 
 Prints the four parameters to copy into wildcard-timing.ts, the fit quality,
 the leave-one-decay-out check and the factor table.
@@ -19,7 +19,7 @@ import json, sys, os
 import numpy as np
 from scipy.optimize import least_squares
 
-DIR = os.path.expanduser(sys.argv[1] if len(sys.argv) > 1 else "~/world-cup-fantasy/fpl_project/bench/backtest_runs")
+DIR = os.path.expanduser(sys.argv[1] if len(sys.argv) > 1 else "~/Projects/fpl-sorted/code/fpl_project/bench/backtest_runs")
 CHART = sys.argv[2] if len(sys.argv) > 2 else None
 DECAYS = [1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7]
 K = np.arange(1, 8)

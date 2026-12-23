@@ -135,7 +135,7 @@ only remove the window effect, measured from near-optimal squads.
 ## Refitting
 
     /usr/bin/python3 scripts/backtest/fit_wildcard_curve.py \
-        ~/world-cup-fantasy/fpl_project/bench/backtest_runs ~/Desktop/wildcard_curve.png
+        ~/Projects/fpl-sorted/code/fpl_project/bench/backtest_runs ~/Desktop/wildcard_curve.png
 
 Copy the printed a, b, c, e into `PARAMS` in `wildcard-timing.ts`, update the
 tables here, and check the chart. To change the curve's shape, change
