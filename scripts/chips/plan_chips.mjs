@@ -48,8 +48,10 @@ const keepNames = (flags.keep ?? '').split(',').filter(Boolean), avoidNames = (f
 const allWeeks = Array.from({ length: H }, (_, t) => t);
 const req = {
 	...plain,
-	keep: keepNames.map((n) => ({ id: find(n, [...S.elements.keys()]), weeks: allWeeks, inFreeHit: false })),
-	avoid: avoidNames.map((n) => ({ id: find(n, [...S.elements.keys()]), weeks: allWeeks, inFreeHit: true }))
+	playerRules: [
+		...keepNames.map((n) => ({ id: find(n, [...S.elements.keys()]), verb: 'keep', weeks: allWeeks, freeHit: false })),
+		...avoidNames.map((n) => ({ id: find(n, [...S.elements.keys()]), verb: 'avoid', weeks: allWeeks, freeHit: true }))
+	]
 };
 const run = makePool(+concArg, 1200);
 const tag = { wildcard: 'WC', freehit: 'FH', bboost: 'BB', '3xc': 'TC' };

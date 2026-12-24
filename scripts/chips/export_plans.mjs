@@ -26,8 +26,12 @@ const u = S.bs.events.find((e) => e.is_next).id;
 const st = await realState(S, spec.manager, u);
 const { req: plain, gws } = await inputsAt(S, u, st, 1);
 const allWeeks = Array.from({ length: H }, (_, t) => t);
-const keep = (spec.keep ?? []).map((n) => ({ id: st.squadIds.find((i) => S.elements.get(i).web_name === n), weeks: allWeeks, inFreeHit: false })).filter((k) => k.id);
-const req = { ...plain, keep };
+const keepIds = (spec.keep ?? []).map((n) => {
+	const id = st.squadIds.find((i) => S.elements.get(i).web_name === n);
+	if (!id) throw new Error(`"${n}" isn't in this squad, so can't be kept`);
+	return id;
+});
+const req = { ...plain, playerRules: keepIds.map((id) => ({ id, verb: 'keep', weeks: allWeeks, freeHit: false })) };
 const byId = new Map(req.players.map((p) => [p.id, p]));
 const base = req.weights.reduce((s, w, t) => s + w * bestXiPoints(req.squadIds.map((id) => byId.get(id)), t), 0);
 const code = { WC: 'wildcard', FH: 'freehit', BB: 'bboost', TC: '3xc' };

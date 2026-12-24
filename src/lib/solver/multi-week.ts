@@ -102,6 +102,8 @@ export interface MultiResult {
 const num = (v: number) => (Object.is(v, -0) ? '0' : String(v));
 
 export function buildMultiModel(req: MultiRequest) {
+	// The first version of player rules used keep/avoid fields. They are no longer read, so refuse them rather than ignore a rule.
+	if ((req as any).keep || (req as any).avoid) throw new Error('keep/avoid are no longer supported: pass playerRules [{ id, verb, weeks, freeHit }]');
 	const { rules, weights } = req;
 	const T = weights.length;
 	const owned = new Set(req.squadIds);
