@@ -41,7 +41,7 @@
 					progress = `Saving the app (${Math.min(i + 6, paths.length)} of ${paths.length})…`;
 					await Promise.all(paths.slice(i, i + 6).map((p) => fetch(p).then((r) => r.arrayBuffer()).catch(() => {})));
 				}
-				appFailed = native.missing(JSON.stringify(paths));
+				appFailed = typeof native.missing === 'function' ? native.missing(JSON.stringify(paths)) : 0;   // (older app builds lack this check)
 			}
 			const ids = teamIds();
 			const jobs: [string, string][] = [
