@@ -301,6 +301,7 @@
 				<span class="ms-label">Transfers a week</span>
 				<select class="ms-select" bind:value={maxPerWeek}>
 					<option value={null}>Any number</option>
+					<option value={0}>None (no transfers)</option>
 					<option value={1}>At most 1</option>
 					<option value={2}>At most 2</option>
 					<option value={3}>At most 3</option>
