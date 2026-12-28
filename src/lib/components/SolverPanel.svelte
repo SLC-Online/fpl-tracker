@@ -44,13 +44,15 @@
 		decay?: number;
 		/** Gameweeks left out of the calculation (their points count for nothing) */
 		excluded?: number[];
+		/** Gameweeks where the decay doesn't step down */
+		decayHeld?: number[];
 		/** Whose player rules to load and save (the manager id) */
 		rulesKey?: string;
 		/** Saved plans to show in Across weeks (static/plans/<name>.json) */
 		preloadPlans?: string;
 	}
 
-	let { squad, sellingOptions, bank, freeTransfers, allPlayers, allPlayersLoaded, previewKey, onPreview, onUsePlan, onShowPitch, week = $bindable(0), chipsAvailable = [], onUseMultiPlan, weeks = $bindable(8), decay = $bindable(0.85), excluded = $bindable<number[]>([]), rulesKey = '', preloadPlans = '' }: Props = $props();
+	let { squad, sellingOptions, bank, freeTransfers, allPlayers, allPlayersLoaded, previewKey, onPreview, onUsePlan, onShowPitch, week = $bindable(0), chipsAvailable = [], onUseMultiPlan, weeks = $bindable(8), decay = $bindable(0.85), excluded = $bindable<number[]>([]), decayHeld = $bindable<number[]>([]), rulesKey = '', preloadPlans = '' }: Props = $props();
 
 	let mode = $state<'now' | 'weeks'>(preloadPlans ? 'weeks' : 'now');
 
@@ -123,12 +125,16 @@
 	});
 	let horizon = $derived(gws.slice(0, weeks));
 	let excludedNow = $derived(effectiveExcluded(horizon, excluded));
-	let weights = $derived(horizonWeights(horizon, decay, excluded));
+	let heldNow = $derived(decayHeld.filter((g) => horizon.includes(g)));
+	let weights = $derived(horizonWeights(horizon, decay, excluded, decayHeld));
 	const isOut = (gw: number | undefined) => gw !== undefined && excludedNow.includes(gw);
-	function toggleExcluded(gw: number) {
-		excluded = excluded.includes(gw) ? excluded.filter((g) => g !== gw) : [...excluded, gw];
-	}
-	let firstCounted = $derived(horizon.find((g) => !excludedNow.includes(g)));
+	const isHeld = (gw: number) => heldNow.includes(gw);
+	function toggleExcluded(gw: number) { excluded = excluded.includes(gw) ? excluded.filter((g) => g !== gw) : [...excluded, gw]; }
+	function toggleHeld(gw: number) { decayHeld = decayHeld.includes(gw) ? decayHeld.filter((g) => g !== gw) : [...decayHeld, gw]; }
+	let exclOpen = $state(false);
+	let exclSummary = $derived(
+		[excludedNow.length ? `ignoring ${excludedNow.map((g) => 'GW' + g).join(', ')}` : '', heldNow.length ? `decay held at ${heldNow.map((g) => 'GW' + g).join(', ')}` : ''].filter(Boolean).join(' · ') || 'none'
+	);
 	let multiPlayerRules = $derived(modelRules(playerRules, horizon));
 	let nowRules = $derived(weekRules(playerRules, horizon[0] ?? 0));
 
@@ -219,7 +225,7 @@
 	let worker: Worker | null = null;
 	let timer: ReturnType<typeof setInterval> | null = null;
 
-	let fingerprint = $derived(JSON.stringify([squadIds, bank, freeTransfers, maxTransfers, topN, weeks, decay, excludedNow, wildcard, showNoGain, [...confirmed], nowRules]));
+	let fingerprint = $derived(JSON.stringify([squadIds, bank, freeTransfers, maxTransfers, topN, weeks, decay, excludedNow, heldNow, wildcard, showNoGain, [...confirmed], nowRules]));
 	let stale = $derived(ranFor !== '' && ranFor !== fingerprint && !running);
 	let canRun = $derived(!!rules && allPlayersLoaded && unconfirmed.length === 0 && (maxTransfers > 0 || wildcard));
 
@@ -485,20 +491,33 @@
 	</div>
 
 	<div class="sp-card sp-excl">
-		<span class="sp-label">Gameweeks to ignore</span>
-		<div class="sp-excl-row">
-			{#each horizon as g}
-				<button class="sp-excl-btn" class:on={isOut(g)} aria-pressed={isOut(g)} onclick={() => toggleExcluded(g)}
-					title={isOut(g) ? `GW${g} is ignored: its points count for nothing. Tap to count it again.` : `Tap to ignore GW${g} when finding the best move.`}>GW{g}</button>
-			{/each}
-		</div>
-		<p class="sp-excl-note">
-			{#if excludedNow.length}
-				The best move is found without {excludedNow.map((g) => `GW${g}`).join(', ')}. Their figures are still shown, greyed out.{' '}{#if firstCounted !== undefined && firstCounted !== horizon[0]} Decay starts at GW{firstCounted}.{/if}
-			{:else}
-				Tap a gameweek to leave it out when finding the best move. Its figures are still shown, greyed out.
-			{/if}
-		</p>
+		<button class="sp-excl-head" onclick={() => (exclOpen = !exclOpen)} aria-expanded={exclOpen}>
+			<span class="sp-label">Gameweek exclusions</span>
+			<span class="sp-excl-sum">{exclSummary}</span>
+			<svg viewBox="0 0 16 16" width="12" height="12" fill="none" class:flip={exclOpen}><path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+		</button>
+		{#if exclOpen}
+			<div class="sp-excl-block">
+				<span class="sp-excl-title">Ignore the points of</span>
+				<div class="sp-excl-row">
+					{#each horizon as g}
+						<button class="sp-excl-btn" class:on={isOut(g)} aria-pressed={isOut(g)} onclick={() => toggleExcluded(g)}
+							title={isOut(g) ? `GW${g} is ignored: its points count for nothing. Tap to count it again.` : `Tap to ignore GW${g} when finding the best move.`}>GW{g}</button>
+					{/each}
+				</div>
+				<p class="sp-excl-note">Those weeks count for nothing when finding the best move. Their figures are still shown, greyed out. The decay of the other weeks doesn't change.</p>
+			</div>
+			<div class="sp-excl-block">
+				<span class="sp-excl-title">Hold the decay at</span>
+				<div class="sp-excl-row">
+					{#each horizon as g}
+						<button class="sp-excl-btn sp-excl-btn--hold" class:on={isHeld(g)} aria-pressed={isHeld(g)} onclick={() => toggleHeld(g)}
+							title={isHeld(g) ? `The decay doesn't step down at GW${g}. Tap to undo.` : `Tap so the decay doesn't step down at GW${g}.`}>GW{g}</button>
+					{/each}
+				</div>
+				<p class="sp-excl-note">A held week is valued the same as the week before it, and the decay carries on after it from the step it would have had.</p>
+			</div>
+		{/if}
 	</div>
 
 	<div class="sp-card sp-rules">
@@ -583,6 +602,7 @@
 				{weights}
 				{decay}
 				excluded={excludedNow}
+				heldDecay={heldNow.length > 0}
 				playerRules={multiPlayerRules}
 				preload={preloadPlans}
 				gws={horizon}
@@ -878,13 +898,20 @@
 	.sp-row-head:hover { background: var(--color-surface-3); }
 	.sp-wk { display: flex; gap: 2px; }
 	.sp-wk-box.is-excl { background: var(--color-surface-3) !important; color: var(--color-text-3) !important; opacity: 0.55; outline: 1px dashed var(--color-text-3); outline-offset: -1px; }
-	.sp-excl { display: flex; flex-direction: column; gap: 6px; }
+	.sp-excl { display: flex; flex-direction: column; gap: 8px; }
+	.sp-excl-head { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 0; color: inherit; cursor: pointer; text-align: left; }
+	.sp-excl-head .sp-excl-sum { flex: 1; font-size: 11px; color: var(--color-text-3); }
+	.sp-excl-head svg { color: var(--color-text-3); transition: transform 0.15s; }
+	.sp-excl-head svg.flip { transform: rotate(180deg); }
+	.sp-excl-block { display: flex; flex-direction: column; gap: 6px; }
+	.sp-excl-title { font-size: 12px; color: var(--color-text-1, inherit); }
 	.sp-excl-row { display: flex; flex-wrap: wrap; gap: 4px; }
 	.sp-excl-btn {
 		padding: 4px 8px; border-radius: 4px; border: 1px solid var(--color-border, #444); background: var(--color-surface-2, transparent);
 		color: var(--color-text-1, inherit); font-family: var(--font-mono); font-size: 11px; cursor: pointer;
 	}
 	.sp-excl-btn.on { background: var(--color-surface-3); color: var(--color-text-3); text-decoration: line-through; border-style: dashed; }
+	.sp-excl-btn--hold.on { text-decoration: none; color: var(--color-accent-light, #a5b4fc); border-style: solid; }
 	.sp-excl-note { margin: 0; font-size: 11px; color: var(--color-text-3); }
 	.sp-wk-box {
 		width: 25px;

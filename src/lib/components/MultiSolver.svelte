@@ -19,6 +19,8 @@
 		decay: number;
 		/** Gameweeks left out of the calculation (weight 0) */
 		excluded?: number[];
+		/** The decay is held at some week (weights aren't a plain decay curve) */
+		heldDecay?: boolean;
 		/** Player rules, as week indices into gws */
 		playerRules?: MultiRequest['playerRules'];
 		gws: number[];               // the horizon
@@ -34,7 +36,7 @@
 		/** Show saved plans from static/plans/<name>.json instead of solving */
 		preload?: string;
 	}
-	let { players, squadIds, bank, freeTransfers, weights, decay, excluded = [], playerRules, gws, rules, chipsAvailable, baseTwxp, name, canRun, blocked, onUsePlan, speedFactor = 1, preload = '' }: Props = $props();
+	let { players, squadIds, bank, freeTransfers, weights, decay, excluded = [], heldDecay = false, playerRules, gws, rules, chipsAvailable, baseTwxp, name, canRun, blocked, onUsePlan, speedFactor = 1, preload = '' }: Props = $props();
 
 	// ─── Settings ──────────────────────────────────────────────────────────
 	let maxPerWeek = $state<number | null>(null);
@@ -248,7 +250,7 @@
 	type Timing = { net: number; raw: number; week: number; factor: number; firm: boolean };
 	const keyOfSchedule = (s: Record<number, ChipName>) => JSON.stringify(Object.entries(s).sort((a, b) => +a[0] - +b[0]));
 	// (the backtested timing curve assumes every week counts, so it is off when weeks are ignored)
-	let timingOn = $derived(wildcardTimingApplies(gws.length, decay) && excluded.length === 0);
+	let timingOn = $derived(wildcardTimingApplies(gws.length, decay) && excluded.length === 0 && !heldDecay);
 	let timing = $derived.by(() => {
 		const out = new Map<string, Timing>();
 		if (!timingOn) return out;

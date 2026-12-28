@@ -111,6 +111,7 @@
 	let horizonWeeks = $state(8);
 	let decay = $state(DECAY);
 	let excludedGws = $state<number[]>([]);   // gameweeks the Solver is told to ignore
+	let heldGws = $state<number[]>([]);       // gameweeks where its decay doesn't step down
 	let transferMode = $state(false);
 	let transferOutPlayer: SquadPlayer | null = $state(null);
 	let searchQuery = $state('');
@@ -233,7 +234,7 @@
 		realFreeTransfers: Math.max(0, (squadData?.free_transfers ?? 1) - declaredTransfers.length),
 		gws: planGws,
 		decay,
-		weights: horizonWeights(planGws, decay, excludedGws),
+		weights: horizonWeights(planGws, decay, excludedGws, heldGws),
 	});
 	let freeHitSquads = $derived(Object.fromEntries(Object.entries(freeHitIds).map(([g, ids]) => [g, ids.map(asSquadPlayer).filter(Boolean) as SquadPlayer[]])));
 	let planEval = $derived(evaluatePlan(planCtx, { transfers: currentTransfers, lineups, captains, chips: planChips, freeHitSquads }));
@@ -788,7 +789,7 @@
 	}
 	// A transfer's own gain: the incoming player's decayed points minus the
 	// outgoing one's, from the week it's made (weights as in the plan).
-	let planWeights = $derived(horizonWeights(planGws, decay, excludedGws));
+	let planWeights = $derived(horizonWeights(planGws, decay, excludedGws, heldGws));
 	function transferGain(t: PlanTransfer): number {
 		let g = 0;
 		planGws.forEach((gw, i) => {
@@ -1596,6 +1597,7 @@
 							bind:weeks={horizonWeeks}
 							bind:decay
 							bind:excluded={excludedGws}
+							bind:decayHeld={heldGws}
 							rulesKey={managerId}
 							preloadPlans={preloadPlans}
 							chipsAvailable={chipWindows}
