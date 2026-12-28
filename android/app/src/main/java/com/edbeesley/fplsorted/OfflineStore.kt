@@ -145,7 +145,7 @@ class OfflineStore(private val dir: File, private val siteHost: String) {
             runCatching { JSONObject(f.readText()) }.getOrNull()?.takeIf { match(it.getString("key")) }?.let { it.getString("cachedAt") to f.name.removeSuffix(".json") }
         }?.maxByOrNull { it.first }?.let { loadName(it.second) }
 
-    fun sizeMb(): Int = ((dir.listFiles()?.sumOf { it.length() } ?: 0L) / 1048576).toInt()
+    fun sizeMb(): Double = Math.round((dir.listFiles()?.sumOf { it.length() } ?: 0L) / 104857.6) / 10.0
 
     // ── responses ───────────────────────────────────────────────────────────
     private fun respond(s: Stored, fromStore: Boolean): WebResourceResponse {

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { startWorker } from '$lib/solver/start-worker';
 	import { formatPts } from '$lib/format';
 	import type { FplRules, SolverPlayer } from '$lib/solver/fpl-solver';
 	import type { ChipName, MultiRequest, MultiResult } from '$lib/solver/multi-week';
@@ -198,7 +199,7 @@
 		startedAt = performance.now();
 		elapsed = 0;
 		ticker = setInterval(() => (elapsed = (performance.now() - startedAt) / 1000), 500);
-		const { default: MultiWorker } = await import('$lib/solver/multi.worker?worker');
+		let wasm: ArrayBuffer | undefined;
 		const base: Omit<MultiRequest, 'schedule'> = {
 			players: players.map((p) => ({ ...p, proj: [...p.proj] as any })),
 			squadIds, bank, freeTransfers, weights, rules: $state.snapshot(rules) as FplRules,
@@ -221,10 +222,12 @@
 			(w as any).__job = job.id;
 			// Reactive state is a proxy, which can't be copied into a worker: send a plain copy.
 			const { playerRules: _r, ...noRules } = base;
-			w.postMessage({ type: 'solve', id: job.id, req: { ...(job.free ? noRules : base), schedule: $state.snapshot(job.schedule) } } satisfies MultiIn);
+			w.postMessage({ type: 'solve', id: job.id, req: { ...(job.free ? noRules : base), schedule: $state.snapshot(job.schedule) }, ...(wasm ? { wasm } : {}) } satisfies MultiIn);
 		};
 		for (let i = 0; i < poolSize; i++) {
-			const w = new MultiWorker();
+			let w: Worker;
+			try { const st = await startWorker('multi'); w = st.worker; wasm = st.wasm; }
+			catch (e: any) { for (const j of jobs) if (j.state === 'queued') update(j.id, { state: 'error', error: `Couldn't start the solver: ${e.message}` }); running = false; if (ticker) clearInterval(ticker); ticker = null; return; }
 			w.onmessage = (ev: MessageEvent<MultiOut>) => {
 				const m = ev.data;
 				if (m.type === 'progress') update(m.id, { best: m.best, bound: m.bound, seconds: m.seconds });

@@ -13,6 +13,8 @@ import { solve, squadTwxp, type FplRules, type SolverPlayer } from './fpl-solver
 export interface WorkerPlayer { id: number; pos: number; team: number; cost: number; sell?: number; proj: number[]; hasProj: boolean }
 
 export interface RunRequest {
+	/** HiGHS WebAssembly, from the Android app (see start-worker.ts) */
+	wasm?: ArrayBuffer;
 	type: 'run';
 	players: WorkerPlayer[];
 	squadIds: number[];
@@ -44,14 +46,15 @@ export type WorkerMessage =
 const post = (m: WorkerMessage) => (self as unknown as Worker).postMessage(m);
 
 let highsPromise: Promise<any> | null = null;
-async function getHighs() {
+async function getHighs(wasmBinary?: ArrayBuffer) {
 	if (!highsPromise) {
 		highsPromise = (async () => {
 			const [{ default: loadHighs }, { default: wasmUrl }] = await Promise.all([
 				import('highs'),
 				import('highs/runtime?url')
 			]);
-			return loadHighs({ locateFile: () => wasmUrl });
+			// wasmBinary: handed over by the Android app, which can't let the worker fetch it (start-worker.ts)
+			return loadHighs(wasmBinary ? { wasmBinary } : { locateFile: () => wasmUrl });
 		})();
 	}
 	return highsPromise;
@@ -136,7 +139,7 @@ self.onmessage = async (ev: MessageEvent<RunRequest>) => {
 		}
 		if (req.maxTransfers > 3 || req.wildcard || forced) {
 			post({ type: 'stage', label: 'Loading the solver' });
-			const highs = await getHighs();
+			const highs = await getHighs(req.wasm);
 			for (let d = forced ? 1 : 4; d <= req.maxTransfers; d++) {
 				post({ type: 'stage', label: `Solving ${d} transfers` });
 				const t = performance.now();

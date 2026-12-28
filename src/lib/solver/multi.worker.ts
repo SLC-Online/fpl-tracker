@@ -7,7 +7,7 @@
  */
 import { solveMultiWeek, delayFreeMoves, type MultiRequest, type MultiResult } from './multi-week';
 
-export type MultiIn = { type: 'solve'; id: string; req: MultiRequest };
+export type MultiIn = { type: 'solve'; id: string; req: MultiRequest; wasm?: ArrayBuffer };
 export type MultiOut =
 	| { type: 'progress'; id: string; best: number | null; bound: number | null; seconds: number }
 	| { type: 'result'; id: string; result: MultiResult; bound: number | null }
@@ -39,11 +39,11 @@ function onLog(line: string) {
 }
 
 let highsPromise: Promise<any> | null = null;
-function getHighs() {
+function getHighs(wasmBinary?: ArrayBuffer) {
 	if (!highsPromise) {
 		highsPromise = (async () => {
 			const [{ default: loadHighs }, { default: wasmUrl }] = await Promise.all([import('highs'), import('highs/runtime?url')]);
-			return loadHighs({ locateFile: () => wasmUrl, print: onLog, printErr: () => {} });
+			return loadHighs({ ...(wasmBinary ? { wasmBinary } : { locateFile: () => wasmUrl }), print: onLog, printErr: () => {} });
 		})();
 	}
 	return highsPromise;
@@ -56,7 +56,7 @@ self.onmessage = async (ev: MessageEvent<MultiIn>) => {
 	lastBound = null;
 	started = performance.now();
 	try {
-		const highs = await getHighs();
+		const highs = await getHighs(m.wasm);
 		const req: MultiRequest = { ...m.req, players: m.req.players.map((p) => ({ ...p, proj: Float64Array.from(p.proj as ArrayLike<number>) })) };
 		// output_flag on so progress lines reach onLog
 		// Then make each move as late as it can be at no cost (never out of a Wildcard week).

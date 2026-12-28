@@ -11,6 +11,7 @@
 	import { groupPlans } from '$lib/solver/group-plans';
 	import MultiSolver, { type ChipWindowAvail, type MultiPlan } from './MultiSolver.svelte';
 	import { horizonWeights, effectiveExcluded } from '$lib/week-weights';
+	import { startWorker } from '$lib/solver/start-worker';
 	import { loadRules, saveRules, explain, shortText, defaultFreeHit, modelRules, weekRules, VERBS, type PlayerRule, type RuleVerb } from '$lib/player-rules';
 
 	export interface SolverPreview {
@@ -253,8 +254,9 @@
 		const started = performance.now();
 		elapsed = 0;
 		timer = setInterval(() => (elapsed = (performance.now() - started) / 1000), 200);
-		const { default: SolverWorker } = await import('$lib/solver/solver.worker?worker');
-		worker = new SolverWorker();
+		let wasm: ArrayBuffer | undefined;
+		try { ({ worker, wasm } = await startWorker('solver')); }
+		catch (e: any) { runError = `Couldn't start the solver: ${e.message}`; stop(); return; }
 		worker.onmessage = (ev: MessageEvent<WorkerMessage>) => {
 			const m = ev.data;
 			if (m.type === 'stage') stage = m.label;
@@ -269,7 +271,8 @@
 			players: solverPlayers.map((p) => ({ ...p, proj: [...p.proj] })),
 			squadIds, bank, freeTransfers, weights, rules: $state.snapshot(rules) as FplRules,
 			maxTransfers, topN, wildcard, hideNoGain: !showNoGain,
-			keepIds: [...nowRules.keepIds], avoidIds: [...nowRules.avoidIds], sellIds: [...nowRules.sellIds], buyIds: [...nowRules.buyIds]
+			keepIds: [...nowRules.keepIds], avoidIds: [...nowRules.avoidIds], sellIds: [...nowRules.sellIds], buyIds: [...nowRules.buyIds],
+			...(wasm ? { wasm } : {})
 		};
 		worker.postMessage(req);
 	}

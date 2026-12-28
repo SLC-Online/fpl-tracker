@@ -8,6 +8,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.webkit.JavascriptInterface
+import android.webkit.ServiceWorkerClient
+import android.webkit.ServiceWorkerController
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -30,7 +32,7 @@ class MainActivity : ComponentActivity() {
 
     /** What the page can ask the app (window.FplNative). */
     inner class Bridge {
-        @JavascriptInterface fun storedMb(): Int = store.sizeMb()
+        @JavascriptInterface fun storedMb(): Double = store.sizeMb()
         @JavascriptInterface fun version(): String = BuildConfig.VERSION_NAME
     }
 
@@ -39,6 +41,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         store = OfflineStore(File(filesDir, "offline"), SITE_HOST)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        // Requests made by a service worker bypass the WebViewClient. Route them through the store too,
+        // which refuses the site's own service worker (it would otherwise take over and keep its own,
+        // separate copy). The store does that job here.
+        ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() {
+            override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? = store.handle(request)
+        })
         web = WebView(this)
         web.setBackgroundColor(Color.parseColor("#0c1221"))
         with(web.settings) {
