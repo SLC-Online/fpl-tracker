@@ -10,6 +10,7 @@
 	import type { RunRequest, WorkerMessage, WorkerPlan } from '$lib/solver/solver.worker';
 	import { groupPlans } from '$lib/solver/group-plans';
 	import MultiSolver, { type ChipWindowAvail, type MultiPlan } from './MultiSolver.svelte';
+	import { horizonWeights, effectiveExcluded } from '$lib/week-weights';
 	import { loadRules, saveRules, explain, shortText, defaultFreeHit, modelRules, weekRules, VERBS, type PlayerRule, type RuleVerb } from '$lib/player-rules';
 
 	export interface SolverPreview {
@@ -41,13 +42,15 @@
 		/** Weeks ahead and decay, shared with the planner so figures agree */
 		weeks?: number;
 		decay?: number;
+		/** Gameweeks left out of the calculation (their points count for nothing) */
+		excluded?: number[];
 		/** Whose player rules to load and save (the manager id) */
 		rulesKey?: string;
 		/** Saved plans to show in Across weeks (static/plans/<name>.json) */
 		preloadPlans?: string;
 	}
 
-	let { squad, sellingOptions, bank, freeTransfers, allPlayers, allPlayersLoaded, previewKey, onPreview, onUsePlan, onShowPitch, week = $bindable(0), chipsAvailable = [], onUseMultiPlan, weeks = $bindable(8), decay = $bindable(0.85), rulesKey = '', preloadPlans = '' }: Props = $props();
+	let { squad, sellingOptions, bank, freeTransfers, allPlayers, allPlayersLoaded, previewKey, onPreview, onUsePlan, onShowPitch, week = $bindable(0), chipsAvailable = [], onUseMultiPlan, weeks = $bindable(8), decay = $bindable(0.85), excluded = $bindable<number[]>([]), rulesKey = '', preloadPlans = '' }: Props = $props();
 
 	let mode = $state<'now' | 'weeks'>(preloadPlans ? 'weeks' : 'now');
 
@@ -119,7 +122,13 @@
 		return [...s].sort((a, b) => a - b).slice(0, 8);
 	});
 	let horizon = $derived(gws.slice(0, weeks));
-	let weights = $derived(horizon.map((_, i) => Math.pow(decay, i)));
+	let excludedNow = $derived(effectiveExcluded(horizon, excluded));
+	let weights = $derived(horizonWeights(horizon, decay, excluded));
+	const isOut = (gw: number | undefined) => gw !== undefined && excludedNow.includes(gw);
+	function toggleExcluded(gw: number) {
+		excluded = excluded.includes(gw) ? excluded.filter((g) => g !== gw) : [...excluded, gw];
+	}
+	let firstCounted = $derived(horizon.find((g) => !excludedNow.includes(g)));
 	let multiPlayerRules = $derived(modelRules(playerRules, horizon));
 	let nowRules = $derived(weekRules(playerRules, horizon[0] ?? 0));
 
@@ -210,7 +219,7 @@
 	let worker: Worker | null = null;
 	let timer: ReturnType<typeof setInterval> | null = null;
 
-	let fingerprint = $derived(JSON.stringify([squadIds, bank, freeTransfers, maxTransfers, topN, weeks, decay, wildcard, showNoGain, [...confirmed], nowRules]));
+	let fingerprint = $derived(JSON.stringify([squadIds, bank, freeTransfers, maxTransfers, topN, weeks, decay, excludedNow, wildcard, showNoGain, [...confirmed], nowRules]));
 	let stale = $derived(ranFor !== '' && ranFor !== fingerprint && !running);
 	let canRun = $derived(!!rules && allPlayersLoaded && unconfirmed.length === 0 && (maxTransfers > 0 || wildcard));
 
@@ -324,7 +333,7 @@
 				</button>
 				<div class="sp-week-label">
 					<span class="sp-week-gw">GW{horizon[weekIdx]}</span>
-					<span class="sp-week-meta">{d.formation.join('-')} · {formatPts(d.points)} pts</span>
+					<span class="sp-week-meta">{d.formation.join('-')} · {formatPts(d.points)} pts{#if isOut(horizon[weekIdx])} · excluded{/if}</span>
 				</div>
 				<button class="sp-week-btn" disabled={weekIdx >= horizon.length - 1} onclick={() => setWeek(weekIdx + 1, key, ids, transfers, label)} aria-label="Next gameweek">
 					<svg viewBox="0 0 16 16" width="14" height="14" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -391,7 +400,7 @@
 				{@const imp = weekImpact(plan.squadIds)}
 				<span class="sp-wk" aria-label="Effect on each gameweek">
 					{#each imp as d, i}
-						<span class="sp-wk-box" style={impactStyle(d)} title="GW{horizon[i]}: {d > 0.0049 ? '+' : ''}{formatPts(d)} for your squad that week">{Math.abs(d) < 0.05 ? '0' : (d > 0 ? '+' : '−') + Math.abs(d).toFixed(1)}</span>
+						<span class="sp-wk-box" class:is-excl={isOut(horizon[i])} style={impactStyle(d)} title="GW{horizon[i]}: {d > 0.0049 ? '+' : ''}{formatPts(d)} for your squad that week{isOut(horizon[i]) ? ' (excluded from the calculation)' : ''}">{Math.abs(d) < 0.05 ? '0' : (d > 0 ? '+' : '−') + Math.abs(d).toFixed(1)}</span>
 					{/each}
 				</span>
 			{:else}
@@ -475,6 +484,23 @@
 		</label>
 	</div>
 
+	<div class="sp-card sp-excl">
+		<span class="sp-label">Gameweeks to ignore</span>
+		<div class="sp-excl-row">
+			{#each horizon as g}
+				<button class="sp-excl-btn" class:on={isOut(g)} aria-pressed={isOut(g)} onclick={() => toggleExcluded(g)}
+					title={isOut(g) ? `GW${g} is ignored: its points count for nothing. Tap to count it again.` : `Tap to ignore GW${g} when finding the best move.`}>GW{g}</button>
+			{/each}
+		</div>
+		<p class="sp-excl-note">
+			{#if excludedNow.length}
+				The best move is found without {excludedNow.map((g) => `GW${g}`).join(', ')}. Their figures are still shown, greyed out.{' '}{#if firstCounted !== undefined && firstCounted !== horizon[0]} Decay starts at GW{firstCounted}.{/if}
+			{:else}
+				Tap a gameweek to leave it out when finding the best move. Its figures are still shown, greyed out.
+			{/if}
+		</p>
+	</div>
+
 	<div class="sp-card sp-rules">
 		<div class="sp-rules-head">
 			<span class="sp-label">Player rules</span>
@@ -556,6 +582,7 @@
 				{freeTransfers}
 				{weights}
 				{decay}
+				excluded={excludedNow}
 				playerRules={multiPlayerRules}
 				preload={preloadPlans}
 				gws={horizon}
@@ -850,6 +877,15 @@
 	}
 	.sp-row-head:hover { background: var(--color-surface-3); }
 	.sp-wk { display: flex; gap: 2px; }
+	.sp-wk-box.is-excl { background: var(--color-surface-3) !important; color: var(--color-text-3) !important; opacity: 0.55; outline: 1px dashed var(--color-text-3); outline-offset: -1px; }
+	.sp-excl { display: flex; flex-direction: column; gap: 6px; }
+	.sp-excl-row { display: flex; flex-wrap: wrap; gap: 4px; }
+	.sp-excl-btn {
+		padding: 4px 8px; border-radius: 4px; border: 1px solid var(--color-border, #444); background: var(--color-surface-2, transparent);
+		color: var(--color-text-1, inherit); font-family: var(--font-mono); font-size: 11px; cursor: pointer;
+	}
+	.sp-excl-btn.on { background: var(--color-surface-3); color: var(--color-text-3); text-decoration: line-through; border-style: dashed; }
+	.sp-excl-note { margin: 0; font-size: 11px; color: var(--color-text-3); }
 	.sp-wk-box {
 		width: 25px;
 		padding: 3px 0;

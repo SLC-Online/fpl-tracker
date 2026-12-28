@@ -17,6 +17,8 @@
 		freeTransfers: number;
 		weights: number[];
 		decay: number;
+		/** Gameweeks left out of the calculation (weight 0) */
+		excluded?: number[];
 		/** Player rules, as week indices into gws */
 		playerRules?: MultiRequest['playerRules'];
 		gws: number[];               // the horizon
@@ -32,7 +34,7 @@
 		/** Show saved plans from static/plans/<name>.json instead of solving */
 		preload?: string;
 	}
-	let { players, squadIds, bank, freeTransfers, weights, decay, playerRules, gws, rules, chipsAvailable, baseTwxp, name, canRun, blocked, onUsePlan, speedFactor = 1, preload = '' }: Props = $props();
+	let { players, squadIds, bank, freeTransfers, weights, decay, excluded = [], playerRules, gws, rules, chipsAvailable, baseTwxp, name, canRun, blocked, onUsePlan, speedFactor = 1, preload = '' }: Props = $props();
 
 	// ─── Settings ──────────────────────────────────────────────────────────
 	let maxPerWeek = $state<number | null>(null);
@@ -245,7 +247,8 @@
 	// 8-week window; otherwise the raw figure stands.
 	type Timing = { net: number; raw: number; week: number; factor: number; firm: boolean };
 	const keyOfSchedule = (s: Record<number, ChipName>) => JSON.stringify(Object.entries(s).sort((a, b) => +a[0] - +b[0]));
-	let timingOn = $derived(wildcardTimingApplies(gws.length, decay));
+	// (the backtested timing curve assumes every week counts, so it is off when weeks are ignored)
+	let timingOn = $derived(wildcardTimingApplies(gws.length, decay) && excluded.length === 0);
 	let timing = $derived.by(() => {
 		const out = new Map<string, Timing>();
 		if (!timingOn) return out;
@@ -449,7 +452,7 @@
 								<tbody>
 									{#each j.result.weeks as w}
 										<tr>
-											<td class="ms-gw">{gws[w.t]}{#if w.chip}<span class="ms-chip-tag">{CHIP_LABEL[w.chip]}</span>{/if}</td>
+											<td class="ms-gw" class:ms-excl={excluded.includes(gws[w.t])}>{gws[w.t]}{#if w.chip}<span class="ms-chip-tag">{CHIP_LABEL[w.chip]}</span>{/if}{#if excluded.includes(gws[w.t])}<span class="ms-excl-tag" title="This week's points were left out when finding the best plan">ignored</span>{/if}</td>
 											<td>
 												{#if w.chip === 'freehit'}<span class="ms-muted">Free Hit squad for this week</span>
 												{:else if w.transfers.length === 0}<span class="ms-muted">Save</span>
@@ -557,6 +560,8 @@
 	.ms-table td { padding: 5px 4px; border-top: 1px solid rgba(36, 48, 84, 0.5); vertical-align: top; color: var(--color-text-1); }
 	.ms-table .r { text-align: right; }
 	.ms-gw { font-family: var(--font-mono); color: var(--color-text-0); white-space: nowrap; }
+	.ms-excl { opacity: 0.55; }
+	.ms-excl-tag { display: block; font-family: var(--font-sans); font-size: 9px; font-weight: 600; color: var(--color-text-3); margin-top: 1px; }
 	.ms-chip-tag { display: block; font-family: var(--font-sans); font-size: 9px; font-weight: 600; color: var(--color-accent-light); margin-top: 1px; }
 	.ms-move { display: block; }
 	.ms-out { color: var(--color-fall); }

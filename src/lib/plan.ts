@@ -59,6 +59,7 @@ export interface PlanContext {
 	realFreeTransfers: number;     // the manager's actual free transfers (after a wildcard week)
 	gws: number[];
 	decay: number;
+	weights?: number[];            // per-week weights when some weeks are ignored (default decay^week)
 	maxFreeTransfers?: number;     // banked limit (FPL: 5)
 	clubLimit?: number;            // FPL: 3
 	hitCost?: number;              // FPL: 4
@@ -160,7 +161,7 @@ export function evaluatePlan(ctx: PlanContext, plan: Plan): PlanResult {
 		if (chip === 'bboost') points += ordered.slice(11).reduce((s, p) => s + pts(p), 0);
 
 		weeks.push({ gw, squad: ordered, captain, manualLineup: manualLineupUsed, manualCaptain, chip, points, freeTransfers: unlimited ? Infinity : ft, transfersMade: made.length, hits: weekHits, bank, problems });
-		twxp += points * Math.pow(ctx.decay, i);
+		twxp += points * (ctx.weights?.[i] ?? Math.pow(ctx.decay, i));
 		hits += weekHits;
 		all.push(...problems);
 

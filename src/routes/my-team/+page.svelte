@@ -14,6 +14,7 @@
 	import { evaluatePlan, solverPlayer, CHIP_LABEL, type PlanTransfer, type ChipName } from '$lib/plan';
 	import type { MultiPlan } from '$lib/components/MultiSolver.svelte';
 	import { bestXiDetail } from '$lib/solver/fpl-solver';
+	import { horizonWeights } from '$lib/week-weights';
 	import SolverPanel, { type SolverPreview } from '$lib/components/SolverPanel.svelte';
 
 	// --- View mode ---
@@ -109,6 +110,7 @@
 	// Weeks ahead and decay: set in the Solver, used everywhere on the page.
 	let horizonWeeks = $state(8);
 	let decay = $state(DECAY);
+	let excludedGws = $state<number[]>([]);   // gameweeks the Solver is told to ignore
 	let transferMode = $state(false);
 	let transferOutPlayer: SquadPlayer | null = $state(null);
 	let searchQuery = $state('');
@@ -231,6 +233,7 @@
 		realFreeTransfers: Math.max(0, (squadData?.free_transfers ?? 1) - declaredTransfers.length),
 		gws: planGws,
 		decay,
+		weights: horizonWeights(planGws, decay, excludedGws),
 	});
 	let freeHitSquads = $derived(Object.fromEntries(Object.entries(freeHitIds).map(([g, ids]) => [g, ids.map(asSquadPlayer).filter(Boolean) as SquadPlayer[]])));
 	let planEval = $derived(evaluatePlan(planCtx, { transfers: currentTransfers, lineups, captains, chips: planChips, freeHitSquads }));
@@ -785,13 +788,14 @@
 	}
 	// A transfer's own gain: the incoming player's decayed points minus the
 	// outgoing one's, from the week it's made (weights as in the plan).
+	let planWeights = $derived(horizonWeights(planGws, decay, excludedGws));
 	function transferGain(t: PlanTransfer): number {
 		let g = 0;
 		planGws.forEach((gw, i) => {
 			if (gw < t.gw) return;
 			const pin = (t.in.projections || []).find((x) => x.gw === gw)?.pts ?? 0;
 			const pout = (t.out.projections || []).find((x) => x.gw === gw)?.pts ?? 0;
-			g += (pin - pout) * Math.pow(decay, i);
+			g += (pin - pout) * (planWeights[i] ?? Math.pow(decay, i));
 		});
 		return g;
 	}
@@ -1591,6 +1595,7 @@
 							bind:week={viewWeek}
 							bind:weeks={horizonWeeks}
 							bind:decay
+							bind:excluded={excludedGws}
 							rulesKey={managerId}
 							preloadPlans={preloadPlans}
 							chipsAvailable={chipWindows}
