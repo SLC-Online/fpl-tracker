@@ -29,6 +29,20 @@
 		if (busy || !navigator.onLine) return;
 		busy = true; error = ''; progress = '';
 		try {
+			// In the Android app, store every file the site is made of, not only the ones used so far
+			// (the solver, for one, is only fetched when it first runs).
+			const native = (window as any).FplNative;
+			let appFailed = 0;
+			if (native) {
+				progress = 'Saving the app…';
+				const list = await (await fetch('/app-files.json', { cache: 'no-store' })).json();
+				const paths: string[] = [...list.files, ...list.other];
+				for (let i = 0; i < paths.length; i += 6) {
+					progress = `Saving the app (${Math.min(i + 6, paths.length)} of ${paths.length})…`;
+					await Promise.all(paths.slice(i, i + 6).map((p) => fetch(p).then((r) => r.arrayBuffer()).catch(() => {})));
+				}
+				appFailed = native.missing(JSON.stringify(paths));
+			}
 			const ids = teamIds();
 			const jobs: [string, string][] = [
 				['projections and prices', '/api/players?q='],
@@ -41,7 +55,8 @@
 				progress = `Saving ${label} (${i + 1} of ${jobs.length})…`;
 				try { const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) failed++; } catch { failed++; }
 			}
-			if (failed) error = `${failed} of ${jobs.length} could not be saved. Try again when the connection is better.`;
+			failed += appFailed;
+			if (failed) error = `${failed} item${failed === 1 ? '' : 's'} could not be saved. Try again when the connection is better.`;
 			else { copy = { at: new Date().toISOString(), teams: ids.length }; localStorage.setItem(KEY, JSON.stringify(copy)); }
 		} finally { busy = false; progress = ''; }
 	}

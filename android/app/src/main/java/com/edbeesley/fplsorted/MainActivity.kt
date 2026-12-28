@@ -34,6 +34,10 @@ class MainActivity : ComponentActivity() {
     inner class Bridge {
         @JavascriptInterface fun storedMb(): Double = store.sizeMb()
         @JavascriptInterface fun version(): String = BuildConfig.VERSION_NAME
+        @JavascriptInterface fun missing(pathsJson: String): Int {
+            val a = org.json.JSONArray(pathsJson)
+            return store.missing(List(a.length()) { a.getString(it) })
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")

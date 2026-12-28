@@ -29,7 +29,7 @@ class OfflineStore(private val dir: File, private val siteHost: String) {
 
     private val dataApi = Regex("^/api/(squad|players|fixtures|fpl-rules)$")
     private val mediaHosts = setOf("fantasy.premierleague.com", "resources.premierleague.com", "fonts.googleapis.com", "fonts.gstatic.com")
-    private val mediaExt = Regex("\\.(png|jpe?g|webp|svg|gif|ico|woff2?|ttf|css)$", RegexOption.IGNORE_CASE)
+    private val mediaExt = Regex("\\.(png|jpe?g|webp|svg|gif|ico|woff2?|ttf|otf|css)$", RegexOption.IGNORE_CASE)
 
     private class Stored(val status: Int, val mime: String, val encoding: String?, val cachedAt: String, val body: ByteArray)
 
@@ -42,6 +42,7 @@ class OfflineStore(private val dir: File, private val siteHost: String) {
             return when {
                 path == "/service-worker.js" -> plain(404, "")
                 path.startsWith("/_app/immutable/") -> cacheFirst(req, url.toString())
+                path == "/app-files.json" -> networkFirst(req, url.toString(), stampWhenStored = false, fixturesFallback = false)
                 dataApi.matches(path) -> networkFirst(req, url.toString(), stampWhenStored = true, fixturesFallback = path == "/api/fixtures")
                 req.isForMainFrame -> page(req, url)
                 path.startsWith("/admin") || path.startsWith("/api/") || path.endsWith("__data.json") -> null
@@ -144,6 +145,9 @@ class OfflineStore(private val dir: File, private val siteHost: String) {
         dir.listFiles { f -> f.name.endsWith(".json") }?.mapNotNull { f ->
             runCatching { JSONObject(f.readText()) }.getOrNull()?.takeIf { match(it.getString("key")) }?.let { it.getString("cachedAt") to f.name.removeSuffix(".json") }
         }?.maxByOrNull { it.first }?.let { loadName(it.second) }
+
+    /** How many of these site paths aren't stored yet (the page asks after saving everything). */
+    fun missing(paths: List<String>): Int = paths.count { load("https://$siteHost$it") == null }
 
     fun sizeMb(): Double = Math.round((dir.listFiles()?.sumOf { it.length() } ?: 0L) / 104857.6) / 10.0
 
