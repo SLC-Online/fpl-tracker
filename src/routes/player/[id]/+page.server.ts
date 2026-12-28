@@ -20,20 +20,28 @@ export const load: PageServerLoad = async ({ params }) => {
 		throw error(404, 'Player not found');
 	}
 
-	// Get timeline (all snapshots for this player)
-	const { data: timeline } = await supabase
-		.from('player_snapshots')
-		.select(`
-			snapshot_id, now_cost, transfers_in, transfers_out,
-			transfers_in_event, transfers_out_event, selected_by_percent,
-			price_change_percent, price_change_hourly_rate, price_change_projections,
-			total_points, event_points, form, ep_next, ep_this, status, news,
-			minutes, goals_scored, assists, clean_sheets,
-			expected_goals, expected_assists, expected_goal_involvements,
-			snapshots!inner(timestamp)
-		`)
-		.eq('element_id', elementId)
-		.order('snapshot_id', { ascending: true });
+	// Get timeline (all snapshots for this player). The API returns at most 1000 rows per request,
+	// so read it in pages: a single query silently stopped at the first 1000 and the page then
+	// showed old figures as "latest".
+	const timeline: any[] = [];
+	for (let from = 0; ; from += 1000) {
+		const { data: page } = await supabase
+			.from('player_snapshots')
+			.select(`
+				snapshot_id, now_cost, transfers_in, transfers_out,
+				transfers_in_event, transfers_out_event, selected_by_percent,
+				price_change_percent, price_change_hourly_rate, price_change_projections,
+				total_points, event_points, form, ep_next, ep_this, status, news,
+				minutes, goals_scored, assists, clean_sheets,
+				expected_goals, expected_assists, expected_goal_involvements,
+				snapshots!inner(timestamp)
+			`)
+			.eq('element_id', elementId)
+			.order('snapshot_id', { ascending: true })
+			.range(from, from + 999);
+		timeline.push(...(page ?? []));
+		if (!page || page.length < 1000) break;
+	}
 
 	// Get price changes for this player
 	const { data: priceChanges } = await supabase
