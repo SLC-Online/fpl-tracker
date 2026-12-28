@@ -15,6 +15,7 @@
 	import type { MultiPlan } from '$lib/components/MultiSolver.svelte';
 	import { bestXiDetail } from '$lib/solver/fpl-solver';
 	import { horizonWeights } from '$lib/week-weights';
+	import OfflineBar from '$lib/components/OfflineBar.svelte';
 	import SolverPanel, { type SolverPreview } from '$lib/components/SolverPanel.svelte';
 
 	// --- View mode ---
@@ -893,6 +894,8 @@
 <svelte:head>
 	<title>My Team — FPL Sorted</title>
 </svelte:head>
+
+<OfflineBar firstGw={planGws[0] ?? 1} currentId={squadData?.manager?.id ?? null} />
 
 {#if !squadData}
 	<!-- ═══════════════════════════════════════════════════════════════

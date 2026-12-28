@@ -2,6 +2,7 @@
 """Drive headless Chrome over DevTools for page checks.
 usage: cdp.py URL WIDTH HEIGHT step [step ...]
   js:<expr>  evaluate (awaits promises, prints value) | wait:<sec> | shot:<path>
+  nav:<url>  go to another page | net:offline / net:online  switch the network off or on
 """
 import json, subprocess, time, urllib.request, base64, os, socket, sys
 from urllib.parse import urlparse
@@ -62,6 +63,13 @@ try:
     for arg in sys.argv[4:]:
         if arg.startswith("wait:"):
             time.sleep(float(arg[5:]))
+        elif arg.startswith("nav:"):
+            call("Page.navigate", {"url": arg[4:]}); time.sleep(2)
+        elif arg.startswith("net:"):
+            off = arg[4:] == "offline"
+            call("Network.enable")
+            call("Network.emulateNetworkConditions", {"offline": off, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
+            print("network", "off" if off else "on", flush=True)
         elif arg.startswith("js:"):
             r = call("Runtime.evaluate", {"expression": arg[3:], "awaitPromise": True, "returnByValue": True})
             print("js ->", r.get("result", {}).get("result", {}).get("value", r.get("result")), flush=True)
