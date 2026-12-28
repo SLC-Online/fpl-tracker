@@ -49,12 +49,12 @@ let highsPromise: Promise<any> | null = null;
 async function getHighs(wasmBinary?: ArrayBuffer) {
 	if (!highsPromise) {
 		highsPromise = (async () => {
-			const [{ default: loadHighs }, { default: wasmUrl }] = await Promise.all([
-				import('highs'),
-				import('highs/runtime?url')
-			]);
-			// wasmBinary: handed over by the Android app, which can't let the worker fetch it (start-worker.ts)
-			return loadHighs(wasmBinary ? { wasmBinary } : { locateFile: () => wasmUrl });
+			const { default: loadHighs } = await import('highs');
+			// wasmBinary: handed over by the Android app (start-worker.ts). Its worker runs from a blob, where
+			// the default file address can't be built, so locateFile must still answer (it isn't fetched).
+			if (wasmBinary) return loadHighs({ wasmBinary, locateFile: () => 'https://app.invalid/highs.wasm' });
+			const { default: wasmUrl } = await import('highs/runtime?url');
+			return loadHighs({ locateFile: () => wasmUrl });
 		})();
 	}
 	return highsPromise;
