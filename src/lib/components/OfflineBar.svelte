@@ -16,7 +16,8 @@
 	let copy = $state<{ at: string; teams: number } | null>(null);
 	let protectedStorage = $state<boolean | null>(null);   // true: the browser won't clear it when space is short
 	let usedMb = $state<number | null>(null);
-	let cachedAt = $state<string | null>(null);   // set when a screen is showing stored data
+	let cachedAt = $state<string | null>(null);
+	let inApp = $state(false);   // the Android app (it stores everything in its own files)   // set when a screen is showing stored data
 
 	const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
@@ -51,6 +52,15 @@
 		window.addEventListener('online', on); window.addEventListener('offline', off);
 		try { copy = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { copy = null; }
 		(async () => {
+			const native = (window as any).FplNative;
+			if (native) {
+				inApp = true; ready = true; protectedStorage = true;
+				try { usedMb = native.storedMb(); } catch { /* ignore */ }
+				try { const r = await fetch('/api/players?q='); cachedAt = r.headers.get('x-cached-at'); } catch { /* ignore */ }
+				if (navigator.onLine && (!copy || Date.now() - new Date(copy.at).getTime() > REFRESH_AFTER_MS)) await download();
+				try { usedMb = native.storedMb(); } catch { /* ignore */ }
+				return;
+			}
 			if (!('serviceWorker' in navigator)) return;
 			await navigator.serviceWorker.ready;
 			// On the very first visit the worker takes over this page a moment after it installs.
@@ -81,7 +91,7 @@
 		<span class="ob-text">
 			{#if busy}{progress || 'Saving…'}
 			{:else if !online}Offline{cachedAt ? `: using data saved ${when(cachedAt)}` : copy ? `: using data saved ${when(copy.at)}` : ''}
-			{:else if copy}Saved for offline use: {copy.teams} team{copy.teams === 1 ? '' : 's'}, {when(copy.at)}
+			{:else if copy}{inApp ? 'Saved on this phone' : 'Saved for offline use'}: {copy.teams} team{copy.teams === 1 ? '' : 's'}, {when(copy.at)}
 			{:else}Not saved for offline use yet{/if}
 			{#if usedMb !== null} · {usedMb} MB{/if}
 			{#if protectedStorage === false}<span class="ob-err"> · not protected: Android may clear it if the phone runs low on space. Installing the app usually fixes this.</span>{/if}
