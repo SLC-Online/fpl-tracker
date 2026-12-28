@@ -72,7 +72,17 @@
 				inApp = true; ready = true; protectedStorage = true;
 				try { usedMb = native.storedMb(); } catch { /* ignore */ }
 				try { const r = await fetch('/api/players?q='); cachedAt = r.headers.get('x-cached-at'); } catch { /* ignore */ }
-				if (navigator.onLine && (!copy || Date.now() - new Date(copy.at).getTime() > REFRESH_AFTER_MS)) await download();
+				// A new version of the site means new files: save them now, or a screen not opened yet
+				// (the solver) would fail offline.
+				let siteChanged = false;
+				if (navigator.onLine) {
+					try {
+						const v = (await (await fetch('/app-files.json', { cache: 'no-store' })).json()).version;
+						siteChanged = !!v && v !== localStorage.getItem('fpl.offline.siteVersion');
+						if (siteChanged) localStorage.setItem('fpl.offline.siteVersion', v);
+					} catch { /* offline after all */ }
+				}
+				if (navigator.onLine && (siteChanged || !copy || Date.now() - new Date(copy.at).getTime() > REFRESH_AFTER_MS)) await download();
 				try { usedMb = native.storedMb(); } catch { /* ignore */ }
 				return;
 			}
