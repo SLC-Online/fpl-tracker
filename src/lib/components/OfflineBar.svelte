@@ -14,6 +14,8 @@
 	let progress = $state('');
 	let error = $state('');
 	let copy = $state<{ at: string; teams: number } | null>(null);
+	let protectedStorage = $state<boolean | null>(null);   // true: the browser won't clear it when space is short
+	let usedMb = $state<number | null>(null);
 	let cachedAt = $state<string | null>(null);   // set when a screen is showing stored data
 
 	const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -60,6 +62,11 @@
 			}
 			ready = !!navigator.serviceWorker.controller;
 			if (!ready) return;
+			// Ask the browser not to clear this copy when the phone runs low on space.
+			try {
+				protectedStorage = (await navigator.storage.persisted()) || (await navigator.storage.persist());
+				usedMb = Math.round(((await navigator.storage.estimate()).usage ?? 0) / 1048576);
+			} catch { protectedStorage = null; }
 			// Is this screen showing stored data? (the players list is always asked for first)
 			try { const r = await fetch('/api/players?q='); cachedAt = r.headers.get('x-cached-at'); } catch { /* ignore */ }
 			if (navigator.onLine && (!copy || Date.now() - new Date(copy.at).getTime() > REFRESH_AFTER_MS)) download();
@@ -76,6 +83,8 @@
 			{:else if !online}Offline{cachedAt ? `: using data saved ${when(cachedAt)}` : copy ? `: using data saved ${when(copy.at)}` : ''}
 			{:else if copy}Saved for offline use: {copy.teams} team{copy.teams === 1 ? '' : 's'}, {when(copy.at)}
 			{:else}Not saved for offline use yet{/if}
+			{#if usedMb !== null} · {usedMb} MB{/if}
+			{#if protectedStorage === false}<span class="ob-err"> · not protected: Android may clear it if the phone runs low on space. Installing the app usually fixes this.</span>{/if}
 			{#if error}<span class="ob-err"> · {error}</span>{/if}
 		</span>
 		{#if online && !busy}<button class="ob-btn" onclick={download}>Update offline copy</button>{/if}
